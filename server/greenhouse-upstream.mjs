@@ -237,6 +237,13 @@ export function createUpstreamProvider(env = {}, opts = {}) {
         display_name: d.display_name ? String(d.display_name) : "",
         role: d.role ? String(d.role) : "",
         greenhouse_ids: Array.isArray(d.greenhouse_ids) ? d.greenhouse_ids.map(String) : [],
+        // **必须原样保留**，不能用 `!== false` 之类的默认值抹平。
+        // 三种情况含义完全不同，抹平会把"上游明确说没有过滤能力"变成"有过滤但范围为空"，
+        // 结果就是用户绑定成功却看不到任何棚：
+        //   true      上游确实按用户过滤了，greenhouse_ids 是完整答案
+        //   false     上游不支持按用户过滤，greenhouse_ids 不可信/为空，不能当约束
+        //   undefined 上游没声明，需按是否有范围推断（见 resolveScopeComplete）
+        scope_complete: typeof d.scope_complete === "boolean" ? d.scope_complete : undefined,
       };
     },
 

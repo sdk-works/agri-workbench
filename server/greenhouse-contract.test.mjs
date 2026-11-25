@@ -7,6 +7,8 @@ import {
   normalizeSeries,
   normalizePhoto,
   toPromptDigest,
+  summaryFingerprint,
+  resolveScopeComplete,
   METRICS,
   METRIC_KEYS,
 } from "./greenhouse-contract.mjs";
@@ -320,4 +322,124 @@ test("指标白名单：8 个，含标签与单位", () => {
     assert.ok(METRICS[k].unit, `${k} 必须有单位`);
     assert.ok(METRICS[k].label, `${k} 必须有中文标签`);
   }
+});
+
+
+// ═══════════ scope_complete 三态判定 ═══════════
+//
+// 这个字段写错会造成"绑定成功却看不到棚"这种很难排查的故障，三种取值必须全覆盖。
+
+test("scope_complete=true：棚列表作为完整范围约束", () => {
+  const r = resolveScopeComplete(true, ["GH-1", "GH-2"]);
+  assert.equal(r.mode, "filtered");
+  assert.deepEqual([...r.scope].sort(), ["GH-1", "GH-2"]);
+});
+
+test("scope_complete=true 但列表为空：约束为空集（确实没棚）", () => {
+  const r = resolveScopeComplete(true, []);
+  assert.equal(r.mode, "filtered");
+  assert.equal(r.scope.size, 0, "上游说过滤了且给了空列表，就是真的没有棚");
+});
+
+test("**scope_complete=false：不作约束**（否则空列表会被当成没棚）", () => {
+  const r = resolveScopeComplete(false, []);
+  assert.equal(r.mode, "unfiltered");
+  assert.equal(r.scope, null, "上游不支持过滤时，空列表不能当授权依据");
+});
+
+test("scope_complete=false 即使给了列表也不作约束", () => {
+  const r = resolveScopeComplete(false, ["GH-1"]);
+  assert.equal(r.mode, "unfiltered");
+  assert.equal(r.scope, null, "不支持过滤时给的列表可能是全量，不能当个人授权");
+});
+
+test("scope_complete 缺失但给了列表：按列表约束", () => {
+  const r = resolveScopeComplete(undefined, ["GH-1"]);
+  assert.equal(r.mode, "unknown");
+  assert.deepEqual([...r.scope], ["GH-1"]);
+});
+
+test("**scope_complete 缺失且列表为空：不作约束**（不误判为没棚）", () => {
+  const r = resolveScopeComplete(undefined, []);
+  assert.equal(r.mode, "unknown");
+  assert.equal(r.scope, null, "什么都没说时，不能把空当成'没有棚'");
+});
+
+test("scope_complete=null 与 undefined 行为一致", () => {
+  assert.deepEqual(resolveScopeComplete(null, []), resolveScopeComplete(undefined, []));
+});
+
+// ═══════════ 数据指纹 ═══════════
+
+test("指纹是 SHA-256 截断，不是 32 位简单哈希", () => {
+  const fp = summaryFingerprint({
+    sampled_at: "2026-11-25T10:00:00Z",
+    readings: [{ metric: "air_temperature", value: 24.5 }],
+  });
+  // 32 位简单哈希转 base36 只有 7 位左右；SHA-256 截断 32 位十六进制
+  assert.match(fp, /^v[0-9a-f]{32}$/, `实际: ${fp}`);
+  assert.ok(fp.length >= 20, "长度要足够，不能是短哈希");
+});
+
+test("指纹：同内容必同指纹", () => {
+  const s = {
+    sampled_at: "2026-11-25T10:00:00Z",
+    received_at: "2026-11-25T10:01:00Z",
+    data_status: "fresh",
+    readings: [
+      { metric: "air_temperature", value: 24.5 },
+      { metric: "air_humidity", value: 65 },
+    ],
+  };
+  assert.equal(summaryFingerprint(s), summaryFingerprint({ ...s }));
+});
+
+test("指纹：读数顺序不影响结果（排序后计算）", () => {
+  const a = summaryFingerprint({
+    sampled_at: "t",
+    readings: [
+      { metric: "air_temperature", value: 24.5 },
+      { metric: "air_humidity", value: 65 },
+    ],
+  });
+  const b = summaryFingerprint({
+    sampled_at: "t",
+    readings: [
+      { metric: "air_humidity", value: 65 },
+      { metric: "air_temperature", value: 24.5 },
+    ],
+  });
+  assert.equal(a, b, "同一组读数只是顺序不同，必须同指纹");
+});
+
+test("指纹：读数、采样时间、状态任一变化都要变", () => {
+  const base = {
+    sampled_at: "2026-11-25T10:00:00Z",
+    received_at: "2026-11-25T10:01:00Z",
+    data_status: "fresh",
+    readings: [{ metric: "air_temperature", value: 24.5 }],
+  };
+  const fp = summaryFingerprint(base);
+  assert.notEqual(fp, summaryFingerprint({ ...base, readings: [{ metric: "air_temperature", value: 24.6 }] }));
+  assert.notEqual(fp, summaryFingerprint({ ...base, sampled_at: "2026-11-25T10:05:00Z" }));
+  assert.notEqual(fp, summaryFingerprint({ ...base, data_status: "stale" }));
+});
+
+test("指纹：字段拼接有分隔，不会因拼接歧义撞车", () => {
+  // 如果不加分隔符，"a"+"bc" 与 "ab"+"c" 会算出同一个输入
+  const a = summaryFingerprint({ sampled_at: "a", received_at: "bc", data_status: "", readings: [] });
+  const b = summaryFingerprint({ sampled_at: "ab", received_at: "c", data_status: "", readings: [] });
+  assert.notEqual(a, b, "不同字段切分不能算出同一指纹");
+});
+
+test("指纹：缺失值不进指纹（缺测与有值必须区分）", () => {
+  const withNull = summaryFingerprint({
+    sampled_at: "t",
+    readings: [{ metric: "air_temperature", value: null }],
+  });
+  const withValue = summaryFingerprint({
+    sampled_at: "t",
+    readings: [{ metric: "air_temperature", value: 0 }],
+  });
+  assert.notEqual(withNull, withValue, "null 与 0 不能同指纹");
 });

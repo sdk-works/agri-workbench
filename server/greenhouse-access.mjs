@@ -91,8 +91,13 @@ export async function linkIdentity(repo, actor, provider, input) {
   // 为什么必须存：读取时手上只有服务令牌，没有用户令牌，没法再问一次"这个用户能看哪些棚"。
   // 所以在建立关联时把上游的答案记下来，读取时用它约束范围。
   // 快照会过期（见 IDENTITY_TTL_MS），过期后必须重新验证，不能用旧权限继续读。
+  //
+  // **必须原样保留上游的 scope_complete 三态**：
+  //   true / false / undefined 含义不同，用 `!== false` 会把 undefined 和 false
+  //   都压成 true，导致"上游说不支持过滤 + 空列表"被当成"范围为空"，
+  //   用户绑定成功却看不到任何棚。判定逻辑见 resolveScopeComplete()。
   const upstreamScope = Array.isArray(me.greenhouse_ids) ? me.greenhouse_ids.map(String) : [];
-  const scopeComplete = me.scope_complete !== false;
+  const scopeDeclared = typeof me.scope_complete === "boolean" ? me.scope_complete : null;
 
   // 同一温室账号不能同时绑到多个 AI 账号（否则权限边界会重叠）
   const all = await repo.list("greenhouse_identities", { tenant });
@@ -114,9 +119,9 @@ export async function linkIdentity(repo, actor, provider, input) {
     updated_at: nowIso(),
     ai_user_id: aiUserId,
     greenhouse_user_id: subject,
-    // 上游声明的棚范围快照 + 是否完整（scope_complete=false 表示上游不支持棚级过滤）
+    // 上游声明的棚范围快照 + 过滤能力三态（null 表示上游没声明）
     upstream_greenhouse_ids: upstreamScope,
-    upstream_scope_complete: scopeComplete,
+    upstream_scope_complete: scopeDeclared,
     // 记录"怎么验证的"，事后可审计。不是"谁声称的"。
     verified_by: "upstream_whoami",
     verified_at: nowIso(),
@@ -177,7 +182,10 @@ export async function identityFor(repo, u, { now = Date.now() } = {}) {
     upstream_greenhouse_ids: Array.isArray(row.upstream_greenhouse_ids)
       ? row.upstream_greenhouse_ids
       : [],
-    upstream_scope_complete: row.upstream_scope_complete !== false,
+    // 三态原样返回：true / false / null(未声明)。
+    // 不要在这里做 `!== false` 的归一化——那会把"未声明"误判成"已完整"。
+    upstream_scope_complete:
+      typeof row.upstream_scope_complete === "boolean" ? row.upstream_scope_complete : null,
     stale: ageMs > IDENTITY_TTL_MS,
     age_hours: Number.isNaN(ageMs) ? null : Math.round(ageMs / 3600_000),
   };

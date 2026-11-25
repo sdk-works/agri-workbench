@@ -10,6 +10,8 @@
  * 所有函数都是纯函数，便于单测；没有网络调用，没有数据库访问。
  */
 
+import { createHash } from "node:crypto";
+
 /** 指标白名单。与 integration/字段映射表.md 保持一致。 */
 export const METRICS = {
   air_temperature: { unit: "°C", label: "空气温度" },
@@ -250,6 +252,54 @@ export function normalizePhoto(raw, { sign } = {}) {
 }
 
 /**
+ * 判定上游的 `scope_complete` 该按哪种语义处理。
+ *
+ * 为什么单独抽成纯函数：这个字段的三种取值行为完全不同，写错会造成
+ * "绑定成功却看不到棚"这种很难排查的故障。抽出来才能单测覆盖全部三种。
+ *
+ * @param {boolean|undefined} declared 上游声明的值（原样，不要预先 `!== false`）
+ * @param {string[]} greenhouseIds 上游给的棚列表
+ * @returns {{mode:"filtered"|"unfiltered"|"unknown", scope:Set<string>|null, reason:string}}
+ *   filtered   → 上游确实按用户过滤，棚列表是完整答案，可作为约束
+ *   unfiltered → 上游不支持按用户过滤，棚列表不可信，**不能**当约束（否则会误判为空）
+ *   unknown    → 上游没声明；有范围就当约束，空范围则不敢当约束
+ */
+export function resolveScopeComplete(declared, greenhouseIds = []) {
+  const ids = Array.isArray(greenhouseIds) ? greenhouseIds.map(String) : [];
+
+  if (declared === true) {
+    return {
+      mode: "filtered",
+      scope: new Set(ids),
+      reason: "上游声明已按用户过滤，棚列表即完整范围",
+    };
+  }
+  if (declared === false) {
+    // 关键分支：上游明确说"我不过滤"，那它给的空列表/全量列表都不能当授权依据。
+    // 早期版本把这种情况按"完整范围"处理，于是空列表被当成"你没有任何棚"。
+    return {
+      mode: "unfiltered",
+      scope: null,
+      reason: "上游声明不支持按用户过滤，棚列表不作为授权依据",
+    };
+  }
+
+  // 没声明：有范围就信范围（至少不会误判为空），空范围就不敢当约束
+  if (ids.length > 0) {
+    return {
+      mode: "unknown",
+      scope: new Set(ids),
+      reason: "上游未声明过滤能力，按返回的棚列表约束",
+    };
+  }
+  return {
+    mode: "unknown",
+    scope: null,
+    reason: "上游未声明过滤能力且未返回棚列表，不作为授权依据",
+  };
+}
+
+/**
  * 计算摘要的数据指纹。
  *
  * 用途：用户看到的预览是一个版本，提交时服务端重新取数可能是另一个版本
@@ -258,6 +308,13 @@ export function normalizePhoto(raw, { sign } = {}) {
  *
  * 指纹只取**能代表数据身份的字段**：采样时间 + 接收时间 + 各指标值。
  * 不取 fetched_at（那是"什么时候取的"，不影响数据本身）。
+ *
+ * **用 SHA-256 而不是 32 位简单哈希**：
+ * 32 位哈希只有约 43 亿种取值，按生日界，约 6.5 万次不同内容就有 50% 概率撞上；
+ * 传感器数据每天都在变，长期跑下来碰撞是必然会发生的，不是理论风险。
+ * 一旦碰撞，"数据变了"会被判成"没变"，用户看到的和模型收到的就不是同一份——
+ * 而这正是这个指纹要防的事。SHA-256 截断到 16 字节（32 个十六进制字符），
+ * 碰撞概率低到可以忽略，长度也还在可读范围内。
  */
 export function summaryFingerprint(summary) {
   const s = summary || {};
@@ -266,13 +323,16 @@ export function summaryFingerprint(summary) {
     .map((r) => `${r.metric}=${r.value}`)
     .sort()
     .join(",");
-  const basis = [s.sampled_at || "", s.received_at || "", s.data_status || "", readings].join("|");
-  // 简单稳定哈希：不需要抗碰撞，只需要"内容变了指纹就变"
-  let h = 0;
-  for (let i = 0; i < basis.length; i++) {
-    h = (h * 31 + basis.charCodeAt(i)) | 0;
-  }
-  return `v${(h >>> 0).toString(36)}`;
+  // 字段之间用 \u0000 分隔而不是普通分隔符：
+  // 否则 "a|b" 与 "a" + "|b" 这类拼接歧义可能让不同内容算出相同输入。
+  const basis = [
+    s.sampled_at || "",
+    s.received_at || "",
+    s.data_status || "",
+    readings,
+  ].join("\u0000");
+  const hex = createHash("sha256").update(basis, "utf8").digest("hex");
+  return `v${hex.slice(0, 32)}`;
 }
 
 /**

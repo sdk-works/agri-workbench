@@ -1344,3 +1344,172 @@ test("不带指纹时不误报版本变化", async () => {
   assert.equal(r.data.greenhouse_context.version_changed, false, "没有对比基准就不该说变了");
   assert.equal(r.data.greenhouse_context.preview_fingerprint, null);
 });
+
+
+// ═══════════ scope_complete 端到端不丢字段 ═══════════
+//
+// 这是本轮审核指出的缺口：适配层没返回该字段，保存逻辑按 `!== false` 默认完整，
+// 上游明确说"不支持过滤 + 空列表"时被当成"范围为空"，用户绑定成功却看不到棚。
+
+test("上游返回 scope_complete=false 时字段被保留（不丢成 undefined）", async () => {
+  const f = F;
+  const u = await f.addUser("scfalse");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              subject: "gh-scfalse",
+              role: "viewer",
+              greenhouse_ids: [],       // 不支持过滤时给空
+              scope_complete: false,    // 但明确声明了
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      },
+    ),
+  );
+  try {
+    const r = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+
+    // 关键：库里存的必须是 false，不能变成 true 或 null
+    const rows = await f.repo.list("greenhouse_identities", { tenant: "park" });
+    const mine = rows.find((x) => x.ai_user_id === u.user.id);
+    assert.strictEqual(
+      mine.upstream_scope_complete,
+      false,
+      "上游明确说 false，存成 true 会导致用户看不到任何棚",
+    );
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("**scope_complete=false + 空列表时，用户仍能按管理员授权看到棚**", async () => {
+  const f = F;
+  const u = await f.addUser("scunfiltered");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/v1/ai/whoami") {
+            return new Response(
+              JSON.stringify({ subject: "gh-scunfiltered", greenhouse_ids: [], scope_complete: false }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          // 列棚接口照常返回
+          return new Response(
+            JSON.stringify({ items: [{ id: "GH-1", name: "1号棚" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    ),
+  );
+  try {
+    const link = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    assert.equal(link.status, 200);
+
+    await f.request(
+      "/greenhouse-grants",
+      { user_id: u.user.id, greenhouse_id: "GH-1" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses", undefined, u.cookie);
+    assert.equal(r.status, 200);
+    assert.equal(
+      r.data.items.length,
+      1,
+      "上游不支持过滤时，空列表不能被当成'没有棚'——这正是修复前的故障",
+    );
+    assert.equal(r.data.items[0].id, "GH-1");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("上游返回 scope_complete=true + 空列表时，确实是没棚（不越权放行）", async () => {
+  const f = F;
+  const u = await f.addUser("scempty");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/v1/ai/whoami") {
+            return new Response(
+              JSON.stringify({ subject: "gh-scempty", greenhouse_ids: [], scope_complete: true }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ items: [{ id: "GH-1", name: "1号棚" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    ),
+  );
+  try {
+    await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    // 即使管理员给了授权，上游说"这个用户一个棚都没有"，也不能放行
+    await f.request(
+      "/greenhouse-grants",
+      { user_id: u.user.id, greenhouse_id: "GH-1" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses", undefined, u.cookie);
+    assert.equal(r.data.items.length, 0, "上游说过滤后没有棚，就不能看到");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("适配层对 scope_complete 缺失返回 undefined，不伪造默认值", async () => {
+  const f = F;
+  const saved = f.reader.__provider();
+  const p = createUpstreamProvider(
+    { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+    {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ subject: "x", greenhouse_ids: ["GH-1"] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    },
+  );
+  try {
+    const me = await p.whoamiWithUserToken("t");
+    assert.strictEqual(
+      me.scope_complete,
+      undefined,
+      "上游没声明就是 undefined，不能悄悄填 true",
+    );
+  } finally {
+    f.useProvider(saved);
+  }
+});

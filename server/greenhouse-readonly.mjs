@@ -29,7 +29,13 @@ import {
   UpstreamUnavailable,
   upstreamStatus,
 } from "./greenhouse-upstream.mjs";
-import { DEFAULT_THRESHOLDS, toPromptDigest, summaryFingerprint, METRICS } from "./greenhouse-contract.mjs";
+import {
+  DEFAULT_THRESHOLDS,
+  toPromptDigest,
+  summaryFingerprint,
+  resolveScopeComplete,
+  METRICS,
+} from "./greenhouse-contract.mjs";
 
 const fail = (message, status = 400) => {
   throw Object.assign(Error(message), { status });
@@ -89,13 +95,27 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     // ① AI 授权表
     const allowed = await accessibleGreenhouses(repo, u); // null = 管理员不限
 
-    // ③ 身份快照里的上游范围（只在"上游确实做棚级过滤"时才作为约束）
+    // ③ 身份快照里的上游范围。
+    // 用 resolveScopeComplete 三态判定，**不能**简单写 `if (identity.upstream_scope_complete)`：
+    //   true      上游确实按用户过滤 → 棚列表是完整答案，可作约束
+    //   false     上游不支持过滤     → 棚列表不可信，**不作约束**（否则空列表会被当成"你没有棚"）
+    //   null      上游未声明         → 有范围就约束，空范围不约束
     let identityScope = null;
-    if (identity && identity.upstream_scope_complete) {
-      identityScope = new Set(identity.upstream_greenhouse_ids || []);
+    let scopeMode = "none";
+    let scopeReason = "";
+    if (identity) {
+      const r = resolveScopeComplete(
+        identity.upstream_scope_complete,
+        identity.upstream_greenhouse_ids,
+      );
+      identityScope = r.scope;
+      scopeMode = r.mode;
+      scopeReason = r.reason;
     }
 
-    if (allowed === null && identityScope === null) return { ids: null, identity };
+    if (allowed === null && identityScope === null) {
+      return { ids: null, identity, scope_mode: scopeMode, scope_reason: scopeReason };
+    }
 
     // 求交集：从最严的一边开始
     let out;
@@ -103,7 +123,7 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     else if (identityScope === null) out = new Set(allowed);
     else out = new Set([...allowed].filter((id) => identityScope.has(id)));
 
-    return { ids: out, identity };
+    return { ids: out, identity, scope_mode: scopeMode, scope_reason: scopeReason };
   }
 
   /**
