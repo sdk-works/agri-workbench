@@ -16,6 +16,17 @@ import {
   retrieve,
   similarity,
 } from "./documents.mjs";
+import { createGreenhouseReader } from "./greenhouse-readonly.mjs";
+import {
+  linkIdentity,
+  unlinkIdentity,
+  grantGreenhouse,
+  revokeGreenhouse,
+  listGrants,
+  accessibleGreenhouses,
+  isAdmin,
+  photoTokenStatus,
+} from "./greenhouse-access.mjs";
 
 const scrypt = promisify(scryptCallback);
 // 语音轮次的播报口径：与文字共用同一套检索/权限/上下文，只额外约束表达方式
@@ -201,6 +212,10 @@ export function createWorkspace({
   secureCookies = false,
   limits = {},
   createImageTask = null,
+  // 温室只读入口。外部注入用于测试与生产装配；未注入时显式未配置 →
+  // /greenhouses 返回 503，绝不返回空数组假装"你没有棚"。
+  greenhouseReader = null,
+  env = {},
 }) {
   let stopped = false,
     timer;
@@ -2013,6 +2028,123 @@ export function createWorkspace({
         );
       }
     }
+    // ───────────── 温室只读接口 ─────────────
+    //
+    // 全部只读：没有写设备、发指令、改阈值、确认告警的接口，以后也不加。
+    // 权限一律来自服务端授权表，不信任客户端传来的任何 ID。
+    //
+    // 失败语义刻意分开，因为对用户意味着完全不同的事：
+    //   503 未接入 / 502 契约不匹配 / 504 上游超时 / 403 无权限 / 200 空列表=确实没有
+    const gh = () => {
+      if (greenhouseReader) return greenhouseReader;
+      // 未注入时构造一个"未配置"的 reader：它会把所有请求变成 503，
+      // 而不是抛异常或返回空数组。
+      return createGreenhouseReader({ repo, env, provider: null });
+    };
+
+    if (routePath === "/greenhouse-status" && method === "GET") {
+      await requireUser(req);
+      return send({
+        ...gh().status(),
+        photo_token: photoTokenStatus(env),
+      });
+    }
+
+    if (routePath === "/greenhouses" && method === "GET") {
+      const u = await requireUser(req);
+      return send(
+        await gh().list(u, { withLatest: url.searchParams.get("with_latest") !== "0" }),
+      );
+    }
+
+    let gm = routePath.match(/^\/greenhouses\/([^/]+)\/(summary|series|alarms|photos|context-preview)$/);
+    if (gm && method === "GET") {
+      const u = await requireUser(req);
+      const ghId = decodeURIComponent(gm[1]);
+      const kind = gm[2];
+      if (kind === "summary") return send(await gh().summary(u, ghId));
+      if (kind === "series")
+        return send(
+          await gh().series(u, ghId, url.searchParams.get("metrics") || "", {
+            from: url.searchParams.get("from") || undefined,
+            to: url.searchParams.get("to") || undefined,
+            limit: url.searchParams.get("limit") || undefined,
+          }),
+        );
+      if (kind === "alarms")
+        return send(
+          await gh().alarms(u, ghId, {
+            from: url.searchParams.get("from") || undefined,
+            status: url.searchParams.get("status") || undefined,
+          }),
+        );
+      if (kind === "photos")
+        return send(
+          await gh().photos(u, ghId, {
+            from: url.searchParams.get("from") || undefined,
+            to: url.searchParams.get("to") || undefined,
+            limit: url.searchParams.get("limit") || undefined,
+          }),
+        );
+      if (kind === "context-preview") return send(await gh().contextPreview(u, ghId));
+    }
+
+    // 取图：二进制流式返回，不写盘。令牌里的 greenhouseId 决定授权，客户端改不动。
+    gm = routePath.match(/^\/greenhouse-photos\/([^/]+)$/);
+    if (gm && method === "GET") {
+      const u = await requireUser(req);
+      const f = await gh().photoFile(u, decodeURIComponent(gm[1]));
+      res.writeHead(200, {
+        "Content-Type": f.mime,
+        "Content-Length": f.buffer.length,
+        // 缩略图可缓存一小会；原图不缓存，避免敏感画面留在共享设备上
+        "Cache-Control": f.size === "full" ? "private, no-store" : "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(f.buffer);
+      return true;
+    }
+
+    // 授权管理
+    if (routePath === "/greenhouse-access" && method === "GET") {
+      const u = await requireUser(req);
+      const items = await listGrants(repo, u);
+      const scope = await accessibleGreenhouses(repo, u);
+      return send({
+        mode: scope === null ? "all" : "granted",
+        granted_ids: scope === null ? null : [...scope],
+        items: items.map((g) => ({
+          id: g.id,
+          user_id: g.user_id,
+          greenhouse_id: g.greenhouse_id,
+          granted_by: g.granted_by,
+          granted_at: g.granted_at,
+          note: g.note || "",
+        })),
+        can_manage: isAdmin(u),
+      });
+    }
+    if (routePath === "/greenhouse-grants" && method === "POST") {
+      const u = await requireUser(req);
+      return send(await grantGreenhouse(repo, u, await body()), 201);
+    }
+    gm = routePath.match(/^\/greenhouse-grants\/([^/]+)$/);
+    if (gm && method === "DELETE") {
+      const u = await requireUser(req);
+      return send(await revokeGreenhouse(repo, u, decodeURIComponent(gm[1])));
+    }
+
+    // 身份关联
+    if (routePath === "/greenhouse-identities" && method === "POST") {
+      const u = await requireUser(req);
+      return send(await linkIdentity(repo, u, await body()));
+    }
+    gm = routePath.match(/^\/greenhouse-identities\/([^/]+)$/);
+    if (gm && method === "DELETE") {
+      const u = await requireUser(req);
+      return send(await unlinkIdentity(repo, u, decodeURIComponent(gm[1])));
+    }
+
     // 部门条目（通用条目页）：管理员维护，所属部门员工查看。
     if (routePath === "/entries") {
       const opt = (v, max) =>

@@ -1,0 +1,141 @@
+{
+ "pass": 27,
+ "total": 27,
+ "results": [
+  {
+   "name": "登录后进入工作台",
+   "ok": true,
+   "detail": "京阳智农 AGRI INTELLIGENCE 农业 AI 工作空间 问答 · 知识 · 专家协作 京阳 AI 农业问答 "
+  },
+  {
+   "name": "菜单有「农业问答」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "菜单有「温室数据」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "菜单有「知识与工具」分组",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "「生成图片」收进知识与工具（不再是顶级）",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "工作空间切换按钮存在",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "切换菜单列出「温室管理」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "温室入口指向 iot 域名",
+   "ok": true,
+   "detail": "https://iot.jyaigreenhouse.com"
+  },
+  {
+   "name": "新窗口打开（不嵌 iframe）",
+   "ok": true,
+   "detail": "_blank"
+  },
+  {
+   "name": "温室页渲染出棚列表",
+   "ok": true,
+   "detail": "1号棚（演示）"
+  },
+  {
+   "name": "显示采样时间",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "显示平台接收时间",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "显示数据状态",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "有只读声明",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "趋势页画出折线",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "趋势页标出断档",
+   "ok": true,
+   "detail": "断档（已断开，不连线）"
+  },
+  {
+   "name": "照片离线如实显示",
+   "ok": true,
+   "detail": "本地照片服务器暂时不可达"
+  },
+  {
+   "name": "问答区有「关联温室数据」入口",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "选择器列出可关联棚区",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "选择器说明「确认前不发送」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "预览显示将发送内容",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "预览列出「会发送」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "预览列出「不会发送」",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "预览明确不含照片",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "确认后显示已关联",
+   "ok": true,
+   "detail": "已关联 2号棚（演示）"
+  },
+  {
+   "name": "无脚本异常",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "移动端侧栏可收起（不占满屏）",
+   "ok": true,
+   "detail": "fixed"
+  }
+ ]
+}

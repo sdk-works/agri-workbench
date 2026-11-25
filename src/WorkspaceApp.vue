@@ -20,7 +20,20 @@ import {
   PhoneOff,
   Volume2,
   Sparkles,
+  Leaf,
+  ChevronDown,
+  ExternalLink,
+  Thermometer,
+  Droplets,
+  Camera,
+  Activity,
+  AlertTriangle,
+  WifiOff,
+  Clock,
+  X,
+  Check,
 } from "lucide-vue-next";
+import GreenhousePage from "./GreenhousePage.vue";
 import { call, download } from "./workspace-api";
 const user = ref(null),
   ready = ref(false),
@@ -300,28 +313,120 @@ const choices = {
   both_bad: "都不好",
   insufficient: "信息不足",
 };
-const nav = computed(() => {
-  return [
+// 导航按「任务语言」分三组，不再是一条平铺的功能清单。
+// 理由：一级菜单不该变成后台 sitemap。普通用户每天就三件事——
+// 问问题、查资料、看专家结论；组织权限和模型规则是管理员的事，收进「管理」。
+const navGroups = computed(() => {
+  const main = [
     { id: "chat", label: "农业问答", icon: MessageSquare },
-    ...(canManageUsers.value
-      ? [{ id: "team", label: "团队提问", icon: Users }]
-      : []),
-    { id: "images", label: "生成图片", icon: ImagePlus },
-    { id: "documents", label: "知识资料", icon: Library },
-    ...(expert.value
-      ? [
-          { id: "reviews", label: "专家评审", icon: ShieldCheck },
-          { id: "metrics", label: "质量看板", icon: LayoutDashboard },
-        ]
-      : []),
-    ...(canManageUsers.value
-      ? [{ id: "users", label: "组织与权限", icon: Users }]
-      : []),
-    ...(admin.value
-      ? [{ id: "settings", label: "模型与规则", icon: Settings }]
-      : []),
+    // 温室数据不再是独立的数据中心，而是问答里的「关联温室数据」+ 去温室工作空间的入口。
+    // 这里保留一个入口，是因为高频用户需要一眼看到"我的棚现在什么状态"。
+    { id: "greenhouse", label: "温室数据", icon: Sprout },
+    {
+      id: "tools",
+      label: "知识与工具",
+      icon: Library,
+      children: [
+        { id: "documents", label: "知识资料", icon: Library },
+        { id: "images", label: "生成图片", icon: ImagePlus },
+      ],
+    },
+  ];
+
+  // 协作与质量：按角色显示子项，普通员工看不到
+  const collab = [];
+  if (canManageUsers.value) collab.push({ id: "team", label: "团队提问", icon: Users });
+  if (expert.value) {
+    collab.push({ id: "reviews", label: "专家评审", icon: ShieldCheck });
+    collab.push({ id: "metrics", label: "质量看板", icon: LayoutDashboard });
+  }
+
+  const adminItems = [];
+  if (canManageUsers.value) adminItems.push({ id: "users", label: "组织与权限", icon: Users });
+  if (admin.value) adminItems.push({ id: "settings", label: "模型与规则", icon: Settings });
+
+  return [
+    { key: "main", label: "", items: main },
+    ...(collab.length ? [{ key: "collab", label: "协作与质量", items: collab }] : []),
+    ...(adminItems.length ? [{ key: "admin", label: "管理", items: adminItems }] : []),
   ];
 });
+
+// 扁平化用于查找标题、判断当前页是否在某个子项下
+const nav = computed(() =>
+  navGroups.value.flatMap((g) =>
+    g.items.flatMap((it) => (it.children ? [it, ...it.children] : [it])),
+  ),
+);
+
+// 分组展开状态：默认只展开包含当前页的那组
+const openGroups = ref({ main: true, tools: true });
+const wsMenuOpen = ref(false);
+
+// ── 温室上下文（问答用） ──
+// 刻意做成"选择 → 预览 → 确认"三步，而不是一个下拉框选完就直接塞给模型。
+// 用户必须看见"将要发送什么"再点确认，这是数据边界，不是交互装饰。
+const ghStatus = ref(null);
+const ghPicker = ref({ open: false, list: [], loading: false, err: "" });
+const ghPreview = ref(null); // 预览中的摘要
+const ghContext = ref(null); // 已确认附加的摘要
+
+const statusText = (s) =>
+  ({ fresh: "数据正常", stale: "数据已过期", offline: "设备离线", no_data: "无数据" })[s] || "状态未知";
+
+async function loadGhStatus() {
+  try {
+    ghStatus.value = await call("/greenhouse-status");
+  } catch {
+    ghStatus.value = null; // 拿不到就当未接通，不猜
+  }
+}
+
+async function openGhPicker() {
+  ghPicker.value = { open: true, list: [], loading: true, err: "" };
+  ghPreview.value = null;
+  try {
+    const r = await call("/greenhouses", undefined, "GET");
+    ghPicker.value.list = r.items || [];
+  } catch (e) {
+    ghPicker.value.err = e?.message || String(e);
+  } finally {
+    ghPicker.value.loading = false;
+  }
+}
+
+async function previewGh(id) {
+  ghPicker.value.loading = true;
+  try {
+    ghPreview.value = await call(`/greenhouses/${encodeURIComponent(id)}/context-preview`);
+  } catch (e) {
+    ghPicker.value.err = e?.message || String(e);
+  } finally {
+    ghPicker.value.loading = false;
+  }
+}
+
+function confirmGhContext() {
+  if (!ghPreview.value) return;
+  ghContext.value = ghPreview.value.summary;
+  ghPicker.value.open = false;
+  ghPreview.value = null;
+}
+
+function clearGhContext() {
+  ghContext.value = null;
+}
+
+function closeGhPicker() {
+  ghPicker.value.open = false;
+  ghPreview.value = null;
+}
+// 温室平台地址：域名固定，可用 VITE 变量覆盖以便本地调试
+const greenhousePlatformUrl =
+  import.meta.env?.VITE_GREENHOUSE_PLATFORM_URL || "https://iot.jyaigreenhouse.com";
+function toggleGroup(id) {
+  openGroups.value = { ...openGroups.value, [id]: !openGroups.value[id] };
+}
 const title = computed(
   () => nav.value.find((n) => n.id === page.value)?.label || "农业问答",
 );
@@ -360,6 +465,9 @@ async function authenticate() {
     login.value.password = "";
     await loadDepartments();
     await refresh();
+    // 登录后才查得到温室状态：未登录时这个接口是 401，
+    // 在 onMounted 里查会静默失败，导致问答区的入口永远不出现。
+    loadGhStatus();
   });
 }
 async function loadDepartments() {
@@ -1866,6 +1974,7 @@ watch(
 );
 
 onMounted(async () => {
+  loadGhStatus();
   // 接收安卓壳的语音事件
   window.__qingheVoice = handleVoiceEvent;
   try {
@@ -1944,15 +2053,58 @@ onUnmounted(() => {
       <div class="workspace-label">
         农业 AI 工作空间<small>问答 · 知识 · 专家协作</small>
       </div>
-      <nav>
-        <button
-          v-for="n in nav"
-          :key="n.id"
-          :class="{ active: page === n.id }"
-          @click="go(n.id)"
-        >
-          <component :is="n.icon" :size="19" />{{ n.label }}
+
+      <!-- 工作空间切换：两个产品各自独立，通过明确入口跳转，不用 iframe 硬嵌 -->
+      <div class="ws-switch">
+        <button class="ws-current" @click="wsMenuOpen = !wsMenuOpen">
+          <Sprout :size="15" />
+          <span>京阳 AI</span>
+          <ChevronDown :size="14" />
         </button>
+        <div v-if="wsMenuOpen" class="ws-menu">
+          <div class="ws-menu-title">切换工作空间</div>
+          <button class="ws-item current" disabled>
+            <Sprout :size="16" />
+            <span><b>京阳 AI</b><small>农业问答 · 知识 · 专家</small></span>
+          </button>
+          <a class="ws-item" :href="greenhousePlatformUrl" target="_blank" rel="noopener noreferrer">
+            <Leaf :size="16" />
+            <span><b>温室管理</b><small>实时数据 · 告警 · 设备</small></span>
+            <ExternalLink :size="13" />
+          </a>
+          <div class="ws-hint">两个系统账号独立，首次进入需分别登录。</div>
+        </div>
+      </div>
+
+      <nav>
+        <template v-for="g in navGroups" :key="g.key">
+          <div v-if="g.label" class="nav-group-label">{{ g.label }}</div>
+          <template v-for="n in g.items" :key="n.id">
+            <!-- 有子项的分组：可折叠 -->
+            <button
+              v-if="n.children"
+              class="nav-parent"
+              :class="{ active: n.children.some((c) => c.id === page) }"
+              @click="toggleGroup(n.id)"
+            >
+              <component :is="n.icon" :size="19" />{{ n.label }}
+              <ChevronDown :size="14" class="nav-caret" :class="{ open: openGroups[n.id] }" />
+            </button>
+            <div v-if="n.children && openGroups[n.id]" class="nav-children">
+              <button
+                v-for="c in n.children"
+                :key="c.id"
+                :class="{ active: page === c.id }"
+                @click="go(c.id)"
+              >
+                <component :is="c.icon" :size="17" />{{ c.label }}
+              </button>
+            </div>
+            <button v-else-if="!n.children" :class="{ active: page === n.id }" @click="go(n.id)">
+              <component :is="n.icon" :size="19" />{{ n.label }}
+            </button>
+          </template>
+        </template>
       </nav>
       <div class="wb-profile">
         <strong>{{ user.name }}</strong
@@ -1972,8 +2124,8 @@ onUnmounted(() => {
         >
           <Menu :size="18" />
         </button>
-        <span
-          >农业 AI 平台 / <strong>{{ title }}</strong></span
+        <span class="crumb"
+          ><span class="ws-tag">京阳 AI</span> / <strong>{{ title }}</strong></span
         ><span class="badge success">{{ roleNames[user.role] }}</span>
       </header>
       <div class="wb-content">
@@ -1987,6 +2139,15 @@ onUnmounted(() => {
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <p v-if="notice" class="success-message" role="status">{{ notice }}</p>
+        <!-- 温室数据：AI 侧只读视图。未接通时显示"尚未接通"，不渲染任何数值。 -->
+        <template v-if="page === 'greenhouse'">
+          <GreenhousePage
+            :api="call"
+            :platform-url="greenhousePlatformUrl"
+            :can-manage="canManageUsers"
+          />
+        </template>
+
         <template v-if="page === 'chat'">
           <p class="subtle intro">
             正常提问，随手选择更有帮助的回答。无需填写标注表，也可以直接继续聊。
@@ -2203,6 +2364,31 @@ onUnmounted(() => {
                 </div>
               </article>
               <form class="panel composer-v3" @submit.prevent="ask">
+                <!-- 关联温室数据：默认不附加，用户主动选才进上下文。
+                     必须先预览再确认——不能"点一下就把棚里数据发给模型"。 -->
+                <div v-if="ghStatus?.configured" class="gh-context-bar">
+                  <button
+                    v-if="!ghContext"
+                    type="button"
+                    class="gh-ctx-add"
+                    @click="openGhPicker"
+                  >
+                    <Leaf :size="15" />关联温室数据
+                  </button>
+                  <div v-else class="gh-ctx-active">
+                    <Leaf :size="14" />
+                    <span>
+                      已关联 <b>{{ ghContext.greenhouse_name || ghContext.greenhouse_id }}</b>
+                      <em v-if="ghContext.data_status !== 'fresh'" class="gh-ctx-warn">
+                        （{{ statusText(ghContext.data_status) }}）
+                      </em>
+                    </span>
+                    <button type="button" class="gh-ctx-clear" title="清除本轮温室上下文" @click="clearGhContext">
+                      <X :size="13" />
+                    </button>
+                  </div>
+                </div>
+
                 <label v-if="!conversationId && allowedDomainOptions.length > 1"
                   >问题领域<select v-model="domain">
                     <option v-for="d in allowedDomainOptions">{{ d }}</option>
@@ -3805,8 +3991,75 @@ onUnmounted(() => {
       </div>
       <p class="voice-tip">说完停顿一下自动提交；回答边生成边朗读</p>
     </template>
+
   </div>
+
+
+
 </div>
+
+    <!-- 温室数据选择器：选棚 → 预览 → 确认。三步缺一不可。 -->
+    <div v-if="ghPicker.open" class="gh-modal-mask" @click.self="closeGhPicker">
+      <div class="gh-modal">
+        <header class="gh-modal-head">
+          <div>
+            <h3>关联温室数据</h3>
+            <p>选择要带入本次对话的棚区。确认前不会发送任何数据给模型。</p>
+          </div>
+          <button class="gh-modal-close" @click="closeGhPicker"><X :size="16" /></button>
+        </header>
+
+        <div v-if="ghPicker.err" class="gh-modal-err">{{ ghPicker.err }}</div>
+
+        <div v-if="!ghPreview" class="gh-modal-body">
+          <div v-if="ghPicker.loading" class="gh-modal-loading">正在读取…</div>
+          <div v-else-if="!ghPicker.list.length" class="gh-modal-empty">
+            没有可关联的棚区。需要管理员在「组织与权限」里分配棚权限。
+          </div>
+          <button
+            v-for="g in ghPicker.list"
+            :key="g.id"
+            class="gh-modal-item"
+            @click="previewGh(g.id)"
+          >
+            <Leaf :size="16" />
+            <span class="gh-mi-name">{{ g.name || g.id }}</span>
+            <span class="gh-mi-status" :class="g.summary ? g.summary.data_status : 'no_data'">
+              {{ g.summary ? statusText(g.summary.data_status) : "未知" }}
+            </span>
+            <ChevronRight :size="15" />
+          </button>
+        </div>
+
+        <div v-else class="gh-modal-body">
+          <div class="gh-preview-title">将要发送给模型的内容</div>
+          <pre class="gh-preview-text">{{ ghPreview.digest }}</pre>
+          <div class="gh-preview-lists">
+            <div>
+              <div class="gh-pl-head ok"><Check :size="13" />会发送</div>
+              <div class="gh-pl-items">{{ ghPreview.will_send.join("、") }}</div>
+            </div>
+            <div>
+              <div class="gh-pl-head no"><X :size="13" />不会发送</div>
+              <div class="gh-pl-items">{{ ghPreview.will_not_send.join("、") }}</div>
+            </div>
+          </div>
+          <div class="gh-preview-note">
+            这些数值只作为本轮问答的背景，不写入知识库，也不会长期保存。
+          </div>
+        </div>
+
+        <footer class="gh-modal-foot">
+          <template v-if="ghPreview">
+            <button class="gh-btn" @click="ghPreview = null">返回重选</button>
+            <button class="gh-btn primary" @click="confirmGhContext">
+              <Check :size="14" />确认关联
+            </button>
+          </template>
+          <button v-else class="gh-btn" @click="closeGhPicker">取消</button>
+        </footer>
+      </div>
+    </div>
 </template>
 
 <style scoped>
@@ -3872,8 +4125,118 @@ onUnmounted(() => {
   z-index: 10;
 }
 .workspace-label {
-  margin: 32px 0;
+  margin: 24px 0 14px;
   font-weight: 600;
+}
+
+/* ── 工作空间切换 ── */
+.ws-switch { position: relative; margin-bottom: 14px; }
+.ws-current {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 9px 12px; border: 1px solid #dfe6df; border-radius: 9px;
+  background: #f7faf7; color: #2f3d2f; font-size: 13px; font-weight: 500;
+  cursor: pointer;
+}
+.ws-current:hover { background: #f0f6f0; }
+.ws-current span { flex: 1; text-align: left; }
+.ws-menu {
+  position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0;
+  background: #fff; border: 1px solid #e3e8e3; border-radius: 11px;
+  box-shadow: 0 8px 24px rgba(40, 60, 40, 0.11); padding: 7px;
+}
+.ws-menu-title { font-size: 11px; color: #9aa79a; padding: 5px 8px 7px; }
+.ws-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 9px 9px; border: none; background: transparent; border-radius: 8px;
+  cursor: pointer; text-decoration: none; color: #2f3d2f; text-align: left;
+}
+.ws-item:hover { background: #f5f9f5; }
+.ws-item.current { background: #eef6ee; cursor: default; }
+.ws-item span { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.ws-item b { font-size: 13px; font-weight: 500; }
+.ws-item small { font-size: 11px; color: #8a968a; }
+.ws-hint { font-size: 10.5px; color: #9aa79a; padding: 8px 9px 4px; border-top: 1px solid #f2f6f2; margin-top: 5px; line-height: 1.6; }
+
+/* ── 分组导航 ── */
+.nav-group-label { font-size: 10.5px; color: #9aa79a; padding: 12px 12px 5px; letter-spacing: 0.04em; }
+.nav-parent { position: relative; }
+.nav-caret { margin-left: auto; transition: transform 0.15s; }
+.nav-caret.open { transform: rotate(180deg); }
+.nav-children { display: flex; flex-direction: column; }
+.nav-children button { padding-left: 34px !important; font-size: 13px; }
+.crumb { display: flex; align-items: center; gap: 7px; }
+
+/* ── 问答里的温室上下文 ── */
+.gh-context-bar { margin-bottom: 10px; }
+.gh-ctx-add {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 13px; border: 1px dashed #cfdccf; border-radius: 8px;
+  background: #fafcfa; color: #4a6b4a; font-size: 12.5px; cursor: pointer;
+}
+.gh-ctx-add:hover { background: #f2f8f2; border-color: #a9c4a9; }
+.gh-ctx-active {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border: 1px solid #cde3cd; border-radius: 8px;
+  background: #f2f9f2; color: #2f4d2f; font-size: 12.5px;
+}
+.gh-ctx-active b { font-weight: 600; }
+.gh-ctx-warn { color: #a06b00; font-style: normal; }
+.gh-ctx-clear {
+  margin-left: auto; border: none; background: transparent; cursor: pointer;
+  color: #7b8a7b; padding: 2px; border-radius: 4px; display: flex;
+}
+.gh-ctx-clear:hover { background: #e4efe4; color: #4a6b4a; }
+
+/* ── 选择器弹窗 ── */
+.gh-modal-mask {
+  position: fixed; inset: 0; z-index: 60; background: rgba(28, 40, 28, 0.34);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.gh-modal {
+  background: #fff; border-radius: 14px; width: min(560px, 100%);
+  max-height: min(80vh, 640px); display: flex; flex-direction: column;
+  box-shadow: 0 18px 48px rgba(24, 40, 24, 0.2);
+}
+.gh-modal-head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid #eef2ee; }
+.gh-modal-head h3 { margin: 0; font-size: 15.5px; color: #263026; }
+.gh-modal-head p { margin: 6px 0 0; font-size: 12.5px; color: #7b8a7b; line-height: 1.6; }
+.gh-modal-close { border: none; background: transparent; cursor: pointer; color: #8a968a; padding: 4px; border-radius: 6px; align-self: flex-start; }
+.gh-modal-close:hover { background: #f2f6f2; }
+.gh-modal-body { padding: 12px 20px; overflow: auto; flex: 1; }
+.gh-modal-loading, .gh-modal-empty { padding: 30px 10px; text-align: center; color: #8a968a; font-size: 13px; line-height: 1.7; }
+.gh-modal-err { margin: 12px 20px 0; padding: 9px 12px; background: #fdecea; color: #b4442c; border-radius: 8px; font-size: 12.5px; }
+.gh-modal-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 12px 10px; border: none; background: transparent; border-radius: 9px;
+  cursor: pointer; text-align: left; color: #2f3d2f;
+}
+.gh-modal-item:hover { background: #f5faf5; }
+.gh-mi-name { flex: 1; font-size: 13.5px; }
+.gh-mi-status { font-size: 11px; padding: 2px 8px; border-radius: 20px; }
+.gh-mi-status.fresh { background: #e8f5e9; color: #2e7d32; }
+.gh-mi-status.stale { background: #fff4e0; color: #a06b00; }
+.gh-mi-status.offline { background: #fdecea; color: #b4442c; }
+.gh-mi-status.no_data { background: #f0f2f0; color: #7b8a7b; }
+.gh-modal-foot { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px; border-top: 1px solid #eef2ee; }
+.gh-btn { display: inline-flex; align-items: center; gap: 5px; padding: 8px 15px; border: 1px solid #dde5dd; background: #fff; border-radius: 8px; font-size: 13px; color: #3c4a3c; cursor: pointer; }
+.gh-btn:hover { background: #f7faf7; }
+.gh-btn.primary { background: #3f7d3f; border-color: #3f7d3f; color: #fff; }
+.gh-btn.primary:hover { background: #366d36; }
+.gh-preview-title { font-size: 12px; color: #7b8a7b; margin-bottom: 8px; }
+.gh-preview-text {
+  background: #f8faf8; border: 1px solid #eef2ee; border-radius: 9px;
+  padding: 12px 14px; font-size: 12.5px; line-height: 1.85; color: #2f3d2f;
+  white-space: pre-wrap; font-family: inherit; margin: 0 0 14px;
+}
+.gh-preview-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gh-pl-head { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; margin-bottom: 5px; }
+.gh-pl-head.ok { color: #2e7d32; }
+.gh-pl-head.no { color: #8a968a; }
+.gh-pl-items { font-size: 11.5px; color: #6b7a6b; line-height: 1.7; }
+.gh-preview-note { margin-top: 14px; font-size: 11.5px; color: #9aa79a; line-height: 1.7; padding-top: 11px; border-top: 1px dashed #eef2ee; }
+.ws-tag {
+  font-size: 11px; padding: 2px 7px; border-radius: 5px;
+  background: #eef6ee; color: #2e7d32; font-weight: 500;
 }
 .workspace-label small {
   display: block;

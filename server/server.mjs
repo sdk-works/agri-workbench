@@ -6,6 +6,8 @@ import { Store } from "./store.mjs";
 import { openRepository } from "./repository.mjs";
 import { createGateway } from "./model-gateway.mjs";
 import { createWorkspace } from "./workspace.mjs";
+import { createGreenhouseReader } from "./greenhouse-readonly.mjs";
+import { createUpstreamProvider, upstreamStatus } from "./greenhouse-upstream.mjs";
 import { createImageServer } from "./image-server.mjs";
 import { createVoice } from "./voice.mjs";
 import { loadEnv } from "./env.mjs";
@@ -54,6 +56,23 @@ const gateway = createGateway(
   },
 );
 const imageServer = createImageServer({ repo, env, json, readBody });
+// 温室只读上游装配。
+// 只有 GREENHOUSE_UPSTREAM_BASE 与 GREENHOUSE_UPSTREAM_TOKEN 都配了才创建 provider；
+// 缺任何一项就传 null，让 /greenhouses 明确返回 503（页面显示"尚未接通"），
+// 而不是返回空数组假装"你没有棚"。
+const greenhouseProvider = (() => {
+  const st = upstreamStatus(env);
+  if (!st.configured) {
+    console.log(
+      `[greenhouse] 未接入上游：缺 ${st.missing.join("、")}；/api/v2/greenhouses 将返回 503`,
+    );
+    return null;
+  }
+  console.log("[greenhouse] 上游只读接口已配置（只读，无设备控制能力）");
+  return createUpstreamProvider(env);
+})();
+const greenhouseReader = createGreenhouseReader({ repo, env, provider: greenhouseProvider });
+
 const workspace = createWorkspace({
   repo,
   gateway,
@@ -63,6 +82,8 @@ const workspace = createWorkspace({
   legacyStore,
   secureCookies: env.COOKIE_SECURE === "true",
   createImageTask: imageServer.createTask,
+  greenhouseReader,
+  env,
   limits: {
     activeGen: Number(env.ACTIVE_GEN_CONCURRENCY || 2),
     activePerUser: Number(env.ACTIVE_PER_USER || 1),
