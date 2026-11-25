@@ -11,6 +11,7 @@
  * 仍然只读：没有设备控制、没有写温室数据的接口。
  */
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openRepository } from "./server/repository.mjs";
@@ -114,6 +115,23 @@ const gateway = {
 // ───────── 演示上游（替身） ─────────
 //
 // 所有棚名都带"（演示）"。不靠调用方记得标注——数据源头就标好。
+/**
+ * 状态模拟开关：**只在测试版存在**，由 /preview-simulate 切换。
+ *
+ * 为什么需要：任务书 §4-D 第 7 项要求演示四种拒绝态。
+ * 这四种状态在真实环境里要靠改数据/改配置才能造出来，
+ * 测试版里如果每次都要重启服务改环境变量，既慢又容易出错。
+ *
+ * 它只影响演示替身返回什么，不改变任何权限判定逻辑——
+ * 拒绝态是由**真实的权限代码**产生的，不是前端假造的。
+ *
+ * 生产构建里没有这个文件，所以这个开关不可能出现在生产。
+ */
+let simulate = {
+  // null = 正常；其余值强制 whoami 返回对应形态
+  mode: null, // "no_identity" | "identity_stale" | "scope_undeclared" | "upstream_down"
+};
+
 const demoFetch = async (url) => {
   const u = new URL(url);
   const p = u.pathname;
@@ -123,15 +141,32 @@ const demoFetch = async (url) => {
       headers: { "content-type": "application/json" },
     });
 
+  // 上游不可达：**所有**上游端点都失败，不只是 whoami。
+  // 只让 whoami 失败的话，列表接口照常返回数据，页面看起来像"一切正常"，
+  // 测不到"已配置但连不上"这个状态。
+  if (simulate.mode === "upstream_down") {
+    throw new Error("模拟：上游不可达（测试版状态模拟）");
+  }
+
   if (p === "/v1/ai/whoami") {
-    return J({
+    const base = {
       subject: "demo-viewer",
       display_name: "演示账号",
       role: "viewer",
       greenhouse_ids: ["GH-1", "GH-2"],
       // 显式返回：契约要求必填，演示替身也必须遵守，不能依赖默认值
       scope_complete: true,
-    });
+    };
+    // scope 未声明：让 AI 侧按契约拒绝读取（502）
+    if (simulate.mode === "scope_undeclared") {
+      const { scope_complete, ...rest } = base;
+      return J(rest);
+    }
+    // 上游说"过滤后一个棚都没有"：读取返回空，但不报错
+    if (simulate.mode === "empty_scope") {
+      return J({ ...base, greenhouse_ids: [] });
+    }
+    return J(base);
   }
 
   if (p === "/v1/ai/greenhouses") {
@@ -246,6 +281,83 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
 
+    // 状态模拟开关（仅测试版）。GET 查当前，POST 切换。
+    if (url.pathname === "/preview-simulate") {
+      if (req.method === "POST") {
+        const b = await readBody(req).catch(() => ({}));
+        const m = b?.mode ?? null;
+        const allowedModes = [null, "no_identity", "identity_stale", "scope_undeclared", "upstream_down", "empty_scope"];
+        if (!allowedModes.includes(m)) {
+          return json(res, 400, { error: `不支持的 mode，可选：${allowedModes.filter(Boolean).join(" / ")} 或 null` });
+        }
+        simulate.mode = m;
+
+        // 身份类状态（no_identity / identity_stale）动的是**普通用户**的记录：
+        // 管理员在 resolveScope 里被 isAdmin 直接放行，改他的记录看不出效果。
+        // viewer 才是能演示拒绝态的那个账号。
+        // 每次切换都先把 viewer 的身份记录整理成"确定状态"，再按模式调整。
+        // 不这么做的话前一个状态会残留：先测 identity_stale 再测 scope_undeclared，
+        // 页面还显示"已过期"，看起来像后者没生效。
+        {
+          const users = await repo.list("users", { tenant: "park" });
+          const viewer = users.find((x) => x.username === "viewer");
+          if (viewer) {
+            const rows = await repo.list("greenhouse_identities", { tenant: "park" });
+            const mine = rows.find((x) => x.ai_user_id === viewer.id);
+            const keep = {
+              id: mine?.id || crypto.randomUUID(),
+              tenant: "park",
+              owner: viewer.id,
+              domain: "greenhouse_identity",
+              ai_user_id: viewer.id,
+              greenhouse_user_id: `gh-${viewer.username}`,
+              // 上游声明已过滤，且给这两个棚——和 demoFetch 的 whoami 一致
+              upstream_greenhouse_ids: ["GH-1", "GH-2"],
+              upstream_scope_complete: true,
+              verified_by: "upstream_whoami",
+              verified_actor: viewer.id,
+              note: "测试版状态模拟",
+              created_at: mine?.created_at || new Date().toISOString(),
+            };
+
+            if (m === "no_identity") {
+              // 删掉记录 = 从未绑定过
+              if (mine) await repo.remove("greenhouse_identities", mine.id);
+            } else if (m === "identity_stale") {
+              // 验证时间改到 48 小时前，超过 24h TTL
+              await repo.put("greenhouse_identities", {
+                ...keep,
+                status: "active",
+                verified_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+              });
+            } else if (m === "scope_undeclared") {
+              // 关键：resolveScope 读的是**身份记录里的快照**，不是实时 whoami。
+              // 所以要让"契约违规"生效，必须把快照里的 scope_complete 置空。
+              // 只改 whoami 的返回是不够的——那只会影响绑定那一刻。
+              await repo.put("greenhouse_identities", {
+                ...keep,
+                status: "active",
+                verified_at: new Date().toISOString(),
+                upstream_scope_complete: null,
+              });
+            } else {
+              // 其余模式：身份正常，让拒绝原因来自上游而不是身份
+              await repo.put("greenhouse_identities", {
+                ...keep,
+                status: "active",
+                verified_at: new Date().toISOString(),
+              });
+            }
+          }
+        }
+      }
+      return json(res, 200, {
+        mode: simulate.mode,
+        available: ["no_identity", "identity_stale", "scope_undeclared", "upstream_down", "empty_scope"],
+        note: "仅测试版可用。切换后需重新加载温室页查看效果。",
+      });
+    }
+
     if (url.pathname === "/preview-env.json") {
       // 前端读它来显示"测试环境"标识。静态文件里不带这个信息，
       // 这样同一份构建产物既能用于测试也能用于生产，标识由服务注入。
@@ -309,11 +421,91 @@ const setup = await fetch(base + "/auth/setup", {
   headers: { "Content-Type": "application/json", "X-Workbench": "1" },
   body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASSWORD, name: "演示管理员" }),
 });
+// 拿管理员会话：后面建普通用户要用
+let adminCookieForSetup = "";
+{
+  const lr = await fetch(base + "/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Workbench": "1" },
+    body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASSWORD }),
+  });
+  if (lr.ok) {
+    const sc = lr.headers.get("set-cookie") || "";
+    adminCookieForSetup = sc.split(";")[0];
+  } else {
+    console.error(`[preview] 管理员登录失败，无法建普通用户：${lr.status}`);
+  }
+}
 if (!setup.ok) {
   const t = await setup.text();
   // 已初始化过不算错误（重启场景）
   if (!/已|exists|initialized/i.test(t)) {
     console.error(`[preview] 初始化账号失败：${setup.status} ${t.slice(0, 200)}`);
+  }
+}
+
+// 再建一个**普通用户**：管理员不受身份绑定约束（resolveScope 里 isAdmin 直接放行），
+// 所以四种拒绝态只能由非管理员触发。没有这个账号，拒绝态在页面上永远看不到。
+const VIEWER_USER = process.env.PREVIEW_VIEWER_USER || "viewer";
+const VIEWER_PASSWORD = process.env.PREVIEW_VIEWER_PASSWORD || ADMIN_PASSWORD + "-v";
+{
+  const users = await repo.list("users", { tenant: "park" });
+  if (!users.some((x) => x.username === VIEWER_USER)) {
+    const depts = await repo.list("departments", { tenant: "park" });
+    const planting = depts.find((d) => d.name === "种植管理") || depts[0];
+    // 直接写库，不走 HTTP：写闸门会拦 POST /users（那是给外部调用者的限制，
+    // 初始化是服务自己的事，不该被自己的闸门挡住）。
+    // 密码哈希必须和 workspace.mjs 用同一套（scrypt，格式 salt:hex）。
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = Buffer.from(
+      await new Promise((res, rej) =>
+        crypto.scrypt(VIEWER_PASSWORD, salt, 64, (e, k) => (e ? rej(e) : res(k))),
+      ),
+    ).toString("hex");
+    await repo.put("users", {
+      id: crypto.randomUUID(),
+      tenant: "park",
+      username: VIEWER_USER,
+      password: `${salt}:${hash}`,
+      name: "演示普通用户",
+      role: "employee",
+      domains: planting ? [planting.name] : ["种植管理"],
+      dept_ids: planting ? [planting.id] : [],
+      active: true,
+      created_at: new Date().toISOString(),
+    });
+    console.log(`[preview] 已建普通用户 ${VIEWER_USER}（用于演示拒绝态）`);
+  }
+}
+
+// 给 viewer 授两个棚的权限。
+// 为什么需要：可读棚 = 身份映射 ∩ 管理员授权。只有身份没有授权，
+// 交集为空，页面上永远显示"暂无授权棚区"——那是正确的三层交集行为，
+// 但会让"恢复正常后能看到数据"这个状态测不到。
+{
+  const users = await repo.list("users", { tenant: "park" });
+  const viewer = users.find((x) => x.username === VIEWER_USER);
+  if (viewer) {
+    const grants = await repo.list("greenhouse_grants", { tenant: "park" });
+    for (const gid of ["GH-1", "GH-2"]) {
+      const has = grants.some((g) => g.user_id === viewer.id && g.greenhouse_id === gid);
+      if (!has) {
+        await repo.put("greenhouse_grants", {
+          id: crypto.randomUUID(),
+          tenant: "park",
+          owner: viewer.id,
+          domain: "greenhouse_grant",
+          // status 必须显式给 active：accessibleGreenhouses 按
+          // `g.status === "active"` 过滤，不给就永远读不到。
+          status: "active",
+          user_id: viewer.id,
+          greenhouse_id: gid,
+          granted_by: "preview-bootstrap",
+          granted_at: new Date().toISOString(),
+        });
+      }
+    }
+    console.log(`[preview] 已给 ${VIEWER_USER} 授棚 GH-1/GH-2`);
   }
 }
 

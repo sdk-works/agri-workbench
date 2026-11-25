@@ -32,6 +32,44 @@ const list = ref([]);
 const active = ref(null);
 const detail = ref(null);
 const detailErr = ref("");
+
+// 把后端/网络异常翻译成用户能行动的话。
+// 原始 message 里可能是 "上游连接失败：Error"、"502 Bad Gateway" 这类，
+// 直接展示等于没说——用户不知道该改配置、等恢复、还是找管理员。
+const errTitle = computed(() => {
+  const m = String(err.value || "");
+  if (/上游.*(连接|不可达|超时)|ECONNREFUSED|ETIMEDOUT|unreachable/i.test(m)) {
+    return "温室平台连不上";
+  }
+  if (/scope_complete|契约/i.test(m)) return "温室平台接口不合规";
+  if (/无权|403/.test(m)) return "没有访问权限";
+  if (/502|504/.test(m)) return "温室平台响应异常";
+  if (/503/.test(m)) return "温室数据尚未接入";
+  return "读取失败";
+});
+
+const errDetail = computed(() => {
+  const m = String(err.value || "");
+  // 去掉技术噪音，只留能读懂的部分
+  return m.replace(/：\s*Error\s*$/i, "").replace(/\bError\b/g, "").trim() || m;
+});
+
+const errHint = computed(() => {
+  const t = errTitle.value;
+  if (t === "温室平台连不上") {
+    return "这是上游暂时不可用，不是你权限的问题。等平台恢复后点重试即可。";
+  }
+  if (t === "温室平台接口不合规") {
+    return "接口返回缺少必要字段，需要温室平台侧修正，不是 AI 侧能改的。";
+  }
+  if (t === "没有访问权限") {
+    return "请联系管理员在「组织与权限」里分配棚区。";
+  }
+  if (t === "温室数据尚未接入") {
+    return "测试环境未配置真实数据源，这是预期的。";
+  }
+  return "";
+});
 const tab = ref("summary");
 const series = ref(null);
 const photos = ref(null);
@@ -103,11 +141,25 @@ async function load() {
     // 不代表接口真能访问。用 configured 判断会把"配错了"显示成"有数据"。
     if (!status.value.live) {
       list.value = [];
+      // 不能在这里直接 return：status 非 live 有多种原因，
+      // 其中"上游契约违规（漏传 scope_complete）"和"身份未绑定"都必须
+      // 把具体原因带给页面。以前这里直接 return，页面就落到
+      // "暂无授权棚区，需要管理员分配"——那句话在契约违规时是误导，
+      // 让人去改授权，而实际该去改上游接口。
+      //
+      // 所以：仍然尝试取一次列表，只为拿到 blocked 里的原因。
+      try {
+        const r0 = await props.api("/greenhouses");
+        blocked.value = r0.blocked || null;
+      } catch {
+        // 取不到就保留 status 自己的说明（status.message 已在页头展示）
+        blocked.value = null;
+      }
       return;
     }
     const r = await props.api("/greenhouses");
     list.value = r.items || [];
-    // 身份未绑定/过期：这不是"没有棚"，要单独说清楚
+    // 身份未绑定/过期/契约违规：这不是"没有棚"，要单独说清楚
     blocked.value = r.blocked || null;
     if (list.value.length && !active.value) {
       await pick(list.value[0].id);
@@ -242,10 +294,13 @@ onMounted(load);
       </a>
     </div>
 
+    <!-- 读取失败：必须说清"是什么失败"，不能把原始异常名直接甩给用户。
+         "上游连接失败：Error" 这种文案等于没说——用户不知道该找谁。 -->
     <div v-else-if="err" class="gh-empty bad">
       <AlertTriangle :size="30" />
-      <h3>读取失败</h3>
-      <p>{{ err }}</p>
+      <h3>{{ errTitle }}</h3>
+      <p>{{ errDetail }}</p>
+      <p v-if="errHint" class="gh-empty-hint">{{ errHint }}</p>
       <button class="gh-btn" @click="load"><RefreshCw :size="14" />重试</button>
     </div>
 
@@ -261,6 +316,10 @@ onMounted(load);
         <div v-if="!list.length && blocked" class="gh-list-empty gh-blocked">
           <AlertTriangle :size="14" />
           <span>{{ blocked.message }}</span>
+        </div>
+        <div v-else-if="!list.length && !status?.live" class="gh-list-empty gh-blocked">
+          <AlertTriangle :size="14" />
+          <span>{{ status?.state === "not_configured" ? "温室数据尚未接入" : "温室平台连不上，暂时无法读取棚区" }}</span>
         </div>
         <div v-else-if="!list.length" class="gh-list-empty">
           暂无授权棚区。需要管理员在「组织与权限」里分配。
@@ -302,6 +361,14 @@ onMounted(load);
                 ? "温室平台没有返回 scope_complete 字段，无法判断你的棚范围是否可信。这是接口契约问题，不是权限问题，需要温室平台侧补全该字段。"
                 : '温室数据按"你是谁"授权，不是按 AI 账号授权。绑定后这里会显示你能看的棚。'
             }}
+          </div>
+        </div>
+        <div v-else-if="!active && !status?.live" class="gh-empty">
+          <AlertTriangle :size="28" />
+          <h3>{{ status?.state === "not_configured" ? "温室数据尚未接入" : "温室平台连不上" }}</h3>
+          <p>{{ status?.message || "无法读取棚区，请稍后重试或联系管理员" }}</p>
+          <div class="gh-empty-hint">
+            这不是"你没有权限"，而是上游暂时不可用。等平台恢复后刷新即可。
           </div>
         </div>
         <div v-else-if="!active" class="gh-loading">选择左侧棚区查看</div>
