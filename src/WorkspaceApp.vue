@@ -362,6 +362,8 @@ const nav = computed(() =>
 // 分组展开状态：默认只展开包含当前页的那组
 const openGroups = ref({ main: true, tools: true });
 const wsMenuOpen = ref(false);
+// 测试环境标识：只在 /preview-env.json 存在时显示（生产环境不会返回它）
+const previewEnv = ref(null);
 
 // ── 温室上下文（问答用） ──
 // 刻意做成"选择 → 预览 → 确认"三步，而不是一个下拉框选完就直接塞给模型。
@@ -1997,6 +1999,11 @@ watch(
 
 onMounted(async () => {
   loadGhStatus();
+  // 探测测试环境标识。失败就当生产环境，静默忽略——不能让这个请求影响主流程。
+  fetch("/preview-env.json", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d?.demo) previewEnv.value = d; })
+    .catch(() => {});
   // 接收安卓壳的语音事件
   window.__qingheVoice = handleVoiceEvent;
   try {
@@ -2148,7 +2155,10 @@ onUnmounted(() => {
         </button>
         <span class="crumb"
           ><span class="ws-tag">京阳 AI</span> / <strong>{{ title }}</strong></span
-        ><span class="badge success">{{ roleNames[user.role] }}</span>
+        ><!-- 测试环境标识：由服务端注入，静态构建里没有这个信息。
+             这样同一份产物既能用于测试也能用于生产，标识不会漏带。 -->
+        <span v-if="previewEnv" class="preview-badge">{{ previewEnv.label }}</span>
+        <span class="badge success">{{ roleNames[user.role] }}</span>
       </header>
       <div class="wb-content">
         <div class="heading">
@@ -4301,6 +4311,11 @@ onUnmounted(() => {
 .gh-pl-head.no { color: #8a968a; }
 .gh-pl-items { font-size: 11.5px; color: #6b7a6b; line-height: 1.7; }
 .gh-preview-note { margin-top: 14px; font-size: 11.5px; color: #9aa79a; line-height: 1.7; padding-top: 11px; border-top: 1px dashed #eef2ee; }
+.preview-badge {
+  font-size: 11px; padding: 3px 9px; border-radius: 5px;
+  background: #fff4e0; color: #a06b00; border: 1px solid #f0d9a8;
+  font-weight: 500; white-space: nowrap;
+}
 .ws-tag {
   font-size: 11px; padding: 2px 7px; border-radius: 5px;
   background: #eef6ee; color: #2e7d32; font-weight: 500;

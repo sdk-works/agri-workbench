@@ -1,0 +1,139 @@
+{
+ "base": "http://127.0.0.1:8299",
+ "pass": 22,
+ "total": 22,
+ "results": [
+  {
+   "id": "D1-a",
+   "name": "登录进入工作台",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D1-b",
+   "name": "顶部有测试环境标识",
+   "ok": true,
+   "detail": "融合测试版 · 演示数据 · 010341e"
+  },
+  {
+   "id": "D2-a",
+   "name": "菜单有温室数据",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D2-b",
+   "name": "菜单有知识与工具分组",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D2-c",
+   "name": "外跳指向正式温室域名",
+   "ok": true,
+   "detail": "https://iot.jyaigreenhouse.com"
+  },
+  {
+   "id": "D2-d",
+   "name": "新窗口打开且不附带凭据",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D3-a",
+   "name": "棚名带「演示」标记",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D3-b",
+   "name": "显示采样时间与接收时间",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D3-c",
+   "name": "有只读声明",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D3-d",
+   "name": "趋势有折线",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D3-e",
+   "name": "断档显式标出",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D4",
+   "name": "照片页明确显示离线/演示态",
+   "ok": true,
+   "detail": "本地照片服务器暂时不可达"
+  },
+  {
+   "id": "D5-a",
+   "name": "问答区有关联入口",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-b",
+   "name": "预览列出会发送/不会发送",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-c",
+   "name": "预览内容含演示棚名",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-d",
+   "name": "确认后显示已关联",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-e",
+   "name": "回答里出现温室读数（证明进了模型）",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-f",
+   "name": "回答依据显示棚名与读数",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D5-g",
+   "name": "回答标注演示数据",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D6",
+   "name": "数据版本变化有明确提示",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "D8",
+   "name": "移动端侧栏可收起",
+   "ok": true,
+   "detail": "fixed"
+  },
+  {
+   "id": "X1",
+   "name": "无脚本异常",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}
