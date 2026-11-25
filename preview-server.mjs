@@ -224,6 +224,24 @@ const MIME = {
   ".json": "application/json",
 };
 
+/**
+ * 演示环境允许的写操作白名单。
+ *
+ * 判断依据是**路径 + 方法**，不是角色——角色可以改，路径不能。
+ * 每条都要能说清"为什么演示需要它"。
+ */
+function isDemoWriteAllowed(pathname) {
+  // 登录 / 登出 / 首次初始化（初始化只在空库时有效，且需要口令）
+  if (/^\/api\/v2\/auth\/(login|logout|setup)$/.test(pathname)) return true;
+  // 发起问答：演示的核心动作
+  if (/^\/api\/v2\/turns$/.test(pathname)) return true;
+  // 问答的反馈与采用（"哪个更有帮助"、采用某条答案）
+  if (/^\/api\/v2\/turns\/[\w-]+\/(feedback|adopt|stop)$/.test(pathname)) return true;
+  // 新建会话（提问时会自动建，但显式新建也是正常演示动作）
+  if (/^\/api\/v2\/conversations$/.test(pathname)) return true;
+  return false;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -235,6 +253,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname.startsWith("/api/v2/")) {
+      // ── 公网暴露下的写操作闸门 ──
+      //
+      // 测试版绑在公网端口上，演示账号是 admin，口令可能被扫描到。
+      // 单靠口令保护不够：能登录就等于能改授权、建用户、删数据。
+      // 所以这里按**路由白名单**放行，而不是按角色。
+      //
+      // 只放行"看演示"必需的三类写操作：
+      //   1. 登录/登出（不登录看不到东西）
+      //   2. 发起问答（演示的核心，会写 turn 记录）
+      //   3. 反馈/采用（问答体验的一部分）
+      // 其余写操作——授权、身份绑定、用户管理、部门、资料上传、配置——
+      // 一律 403 并说明原因。这样即使口令泄露，也改不了任何东西。
+      const reqMethod = req.method || "GET";
+      if (reqMethod !== "GET" && reqMethod !== "HEAD") {
+        const allowed = isDemoWriteAllowed(url.pathname);
+        if (!allowed) {
+          return json(res, 403, {
+            error:
+              "这是演示环境，只读。授权、用户管理、资料与配置类操作已禁用；" +
+              "如需完整功能请在正式环境使用。",
+            preview_readonly: true,
+          });
+        }
+      }
       if (!(await ws.handle(req, res, url))) json(res, 404, { error: "missing" });
       return;
     }
