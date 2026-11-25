@@ -18,7 +18,6 @@
 
 import {
   accessibleGreenhouses,
-  assertCanRead,
   identityFor,
   signPhotoToken,
   verifyPhotoToken,
@@ -30,7 +29,7 @@ import {
   UpstreamUnavailable,
   upstreamStatus,
 } from "./greenhouse-upstream.mjs";
-import { DEFAULT_THRESHOLDS, toPromptDigest, METRICS } from "./greenhouse-contract.mjs";
+import { DEFAULT_THRESHOLDS, toPromptDigest, summaryFingerprint, METRICS } from "./greenhouse-contract.mjs";
 
 const fail = (message, status = 400) => {
   throw Object.assign(Error(message), { status });
@@ -58,20 +57,79 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     return provider;
   }
 
-  /** 计算实际可读的棚：AI 授权表 ∩ 上游返回的棚（取交集，更严的一边生效）。 */
-  async function visibleGreenhouses(u) {
-    const p = requireProvider();
+  /**
+   * 计算某用户实际能读的棚。
+   *
+   * **三层取交集，任何一层为空就读不到**：
+   *   ① AI 侧逐棚授权表（管理员授予）
+   *   ② 温室身份映射（AI 用户 ↔ 温室用户，必须已绑定且未过期）
+   *   ③ 身份快照里上游声明的棚范围（仅当上游确实做棚级过滤时）
+   *
+   * 为什么必须带 ②：早期版本只查 ①，`identityFor()` 存了却没人读——
+   * 那等于白做，"这个 AI 用户是谁"和"他能看哪些棚"完全脱钩。
+   * 现在的语义是：先证明你是谁（②），再看管理员给了你哪些棚（①）。
+   *
+   * @returns {Promise<{ids:Set<string>|null, identity:object|null, reason?:string}>}
+   *          ids 为 null 表示不限（管理员且上游无棚级过滤）
+   */
+  async function resolveScope(u) {
+    const admin = isAdmin(u) || u.scope_all === true;
+
+    // ② 身份映射：非管理员必须先绑定，且不能过期
+    let identity = null;
+    if (!admin) {
+      identity = await identityFor(repo, u);
+      if (!identity) return { ids: new Set(), identity: null, reason: "no_identity" };
+      if (identity.stale) return { ids: new Set(), identity, reason: "identity_stale" };
+    } else {
+      // 管理员也读一下用于状态展示，但不强制
+      identity = await identityFor(repo, u).catch(() => null);
+    }
+
+    // ① AI 授权表
     const allowed = await accessibleGreenhouses(repo, u); // null = 管理员不限
 
-    // 上游能给棚级过滤时，用它交叉校验；不能给（scope_complete=false）就只信自己
-    let upstreamIds = null;
-    try {
-      const me = await p.whoami();
-      if (me.scope_complete) upstreamIds = new Set(me.greenhouse_ids);
-    } catch {
-      // whoami 失败不阻断列表：可能是老版本上游没这个接口。
-      // 但要在状态里体现，让运维知道"上游能力未知"。
-      upstreamIds = null;
+    // ③ 身份快照里的上游范围（只在"上游确实做棚级过滤"时才作为约束）
+    let identityScope = null;
+    if (identity && identity.upstream_scope_complete) {
+      identityScope = new Set(identity.upstream_greenhouse_ids || []);
+    }
+
+    if (allowed === null && identityScope === null) return { ids: null, identity };
+
+    // 求交集：从最严的一边开始
+    let out;
+    if (allowed === null) out = new Set(identityScope);
+    else if (identityScope === null) out = new Set(allowed);
+    else out = new Set([...allowed].filter((id) => identityScope.has(id)));
+
+    return { ids: out, identity };
+  }
+
+  /**
+   * 单棚权限校验。**必须走 resolveScope，不能直接用 assertCanRead**——
+   * 后者只查 AI 授权表，会绕过身份映射校验，等于单棚接口比列表接口宽松。
+   */
+  async function assertScopeRead(u, greenhouseId) {
+    const { ids, reason } = await resolveScope(u);
+    if (ids === null) return true; // 管理员且上游无棚级过滤
+    if (!greenhouseId || !ids.has(String(greenhouseId))) {
+      // 身份问题给出可操作提示；其余一律 403，不区分"棚不存在"
+      if (reason === "no_identity") fail("尚未关联温室账号，请先完成账号关联", 403);
+      if (reason === "identity_stale") fail("温室账号关联已过期，请重新绑定", 403);
+      fail("无权访问该棚区", 403);
+    }
+    return true;
+  }
+
+  /** 计算实际可读的棚。 */
+  async function visibleGreenhouses(u) {
+    const p = requireProvider();
+    const { ids: allowed, identity, reason } = await resolveScope(u);
+
+    // 身份未绑定/过期：直接给空，并把原因带上去，让页面能说清楚
+    if (allowed !== null && allowed.size === 0 && (reason || !identity)) {
+      return { items: [], blocked: reason || "no_identity", identity };
     }
 
     let items = await p.listGreenhouses(
@@ -82,10 +140,7 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     if (allowed !== null) {
       items = items.filter((x) => allowed.has(x.id));
     }
-    if (upstreamIds !== null) {
-      items = items.filter((x) => upstreamIds.has(x.id));
-    }
-    return items;
+    return { items, blocked: "", identity };
   }
 
   // 连通性探测结果缓存。探一次要打上游，不能每次开页面都探。
@@ -166,11 +221,26 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
 
     /** 棚列表。空列表是合法结果（确实没授权），不是错误。 */
     async list(u, { withLatest = true } = {}) {
-      const items = await visibleGreenhouses(u);
+      const { items, blocked, identity } = await visibleGreenhouses(u);
+
+      // 身份未绑定/过期时，把原因带出去：页面要说"请先绑定账号"，
+      // 而不是"你没有棚"——后者会让人以为管理员没授权。
+      const blockedInfo = blocked
+        ? {
+            blocked,
+            message:
+              blocked === "identity_stale"
+                ? "温室账号关联已过期，请重新绑定后再查看"
+                : "尚未关联温室账号，请先在「组织与权限」里完成关联",
+            identity: identity
+              ? { greenhouse_user_id: identity.greenhouse_user_id, age_hours: identity.age_hours }
+              : null,
+          }
+        : null;
 
       // 摘要可选：列表页先出名字，避免 N 个棚就 N 次上游调用拖慢首屏
       if (!withLatest) {
-        return { items, live: true, count: items.length };
+        return { items, live: true, count: items.length, blocked: blockedInfo };
       }
       // 走到这里说明上游调用成功了（visibleGreenhouses 已打通），
       // 所以这里的 live:true 是有依据的，不是"配置存在"的推断。
@@ -192,19 +262,19 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
           });
         }
       }
-      return { items: out, live: true, count: out.length };
+      return { items: out, live: true, count: out.length, blocked: blockedInfo };
     },
 
     /** 单棚摘要。先校验权限，再取数。 */
     async summary(u, greenhouseId) {
-      await assertCanRead(repo, u, greenhouseId);
+      await assertScopeRead(u, greenhouseId);
       const p = requireProvider();
       return await p.summary(greenhouseId, thresholds);
     },
 
     /** 历史序列。 */
     async series(u, greenhouseId, metrics, range = {}) {
-      await assertCanRead(repo, u, greenhouseId);
+      await assertScopeRead(u, greenhouseId);
       const p = requireProvider();
 
       const keys = Array.isArray(metrics)
@@ -230,13 +300,13 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
 
     /** 告警只读摘要。 */
     async alarms(u, greenhouseId, opts = {}) {
-      await assertCanRead(repo, u, greenhouseId);
+      await assertScopeRead(u, greenhouseId);
       return await requireProvider().alarms(greenhouseId, opts);
     },
 
     /** 照片元数据。 */
     async photos(u, greenhouseId, opts = {}) {
-      await assertCanRead(repo, u, greenhouseId);
+      await assertScopeRead(u, greenhouseId);
       const sign = ({ photoId, greenhouseId: gh, size }) =>
         signPhotoToken({ photoId, greenhouseId: gh, size }, env);
       return await requireProvider().photos(greenhouseId, { ...opts, sign });
@@ -249,7 +319,7 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     async photoFile(u, token) {
       const payload = verifyPhotoToken(token, env);
       if (!payload) fail("照片链接无效或已过期", 403);
-      await assertCanRead(repo, u, payload.greenhouseId);
+      await assertScopeRead(u, payload.greenhouseId);
 
       const p = requireProvider();
       const f = await p.photoFile(payload.photoId, { size: payload.size });
@@ -283,6 +353,10 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
       return {
         summary: s,
         digest: toPromptDigest(s),
+        // 指纹：用户确认的是"这一份数据"。提交时服务端重新取数会再算一次，
+        // 两者不同就说明中间数据变了，必须在回答里标注。
+        fingerprint: summaryFingerprint(s),
+        previewed_at: new Date().toISOString(),
         // 明确列出会发送什么、不会发送什么，让用户知道自己在同意什么
         will_send: ["棚名", "数据状态", "采样/接收时间", "指标数值与单位"],
         will_not_send: ["设备编号", "内部 ID", "原始 JSON", "照片"],

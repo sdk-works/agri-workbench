@@ -832,6 +832,18 @@ export function createWorkspace({
         // 权限与取数都在 reader 里：无权限抛 403，上游异常抛 502/504。
         // 这里不 catch —— 让失败如实传出去，不能"取不到就当没关联"。
         const preview = await greenhouseReader.contextPreview(u, ghId);
+
+        // ── 版本一致性 ──
+        // 用户在预览页看到的是"那一份数据"，但提交时这里重新取了一次。
+        // 中间若设备又上报，两者就不是同一份——回答引用的读数会和用户
+        // 刚确认看到的读数不一样，而用户毫不知情。
+        // 前端把预览时的指纹带回来（preview_fingerprint），这里比对：
+        //   相同 → 同一份数据，正常
+        //   不同 → 明确标注"提交时重新读取"，并把两组读数都给出来
+        const previewedFp = String(b.preview_fingerprint || "").trim();
+        const currentFp = preview.fingerprint;
+        const versionChanged = Boolean(previewedFp) && previewedFp !== currentFp;
+
         ghContext = {
           greenhouse_id: ghId,
           greenhouse_name: preview.summary.greenhouse_name || "",
@@ -840,6 +852,14 @@ export function createWorkspace({
           received_at: preview.summary.received_at,
           digest: preview.digest,
           fetched_at: new Date().toISOString(),
+          // 指纹与版本信息：让"用户确认的"和"模型收到的"可以核对
+          fingerprint: currentFp,
+          preview_fingerprint: previewedFp || null,
+          version_changed: versionChanged,
+          // 数据版本变化时，明确告诉模型"这是提交时重新读的"
+          reread_note: versionChanged
+            ? "用户在预览时看到的是另一份数据，以下为提交时重新读取的最新读数。回答时请说明这一点。"
+            : "",
         };
       }
       const docs = await db.list("documents", { tenant: u.tenant, domain });
@@ -954,6 +974,7 @@ export function createWorkspace({
           (ghContext
             ? "【用户本次关联了温室实时数据】以下是该棚当前的实际读数，请把它当作现场事实来回答，" +
               "但不要把它说成设备控制指令或长期规律。\n" +
+              (ghContext.reread_note ? ghContext.reread_note + "\n" : "") +
               ghContext.digest +
               "\n（数据状态：" +
               ghContext.data_status +

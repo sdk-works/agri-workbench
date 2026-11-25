@@ -416,7 +416,12 @@ async function previewGh(id) {
 
 function confirmGhContext() {
   if (!ghPreview.value) return;
-  ghContext.value = ghPreview.value.summary;
+  // 连指纹一起存：提交时要带回服务端比对，判断"用户确认的"和"模型收到的"是否同一份数据
+  ghContext.value = {
+    ...ghPreview.value.summary,
+    fingerprint: ghPreview.value.fingerprint,
+    previewed_at: ghPreview.value.previewed_at,
+  };
   ghPicker.value.open = false;
   ghPreview.value = null;
 }
@@ -850,6 +855,8 @@ async function ask() {
         // 服务端会用它重新取数并校验权限——如果传数值，任何人改请求就能往
         // prompt 里塞假的"棚内数据"，模型会当真。
         greenhouse_id: ghContext.value?.greenhouse_id || undefined,
+        // 预览指纹：服务端比对后若数据已变，会在回答依据里标注"提交时重新读取"
+        preview_fingerprint: ghContext.value?.fingerprint || undefined,
         image: pendingImage.value
           ? { data: pendingImage.value.data, mime: pendingImage.value.mime }
           : undefined,
@@ -2349,6 +2356,10 @@ onUnmounted(() => {
                       {{ statusText(t.greenhouse_context.data_status) }}
                     </span>
                   </summary>
+                  <div v-if="t.greenhouse_context.version_changed" class="gh-ref-changed">
+                    <AlertTriangle :size="12" />
+                    你确认后数据已更新，以下为<strong>提交时重新读取</strong>的读数
+                  </div>
                   <pre class="gh-ref-digest">{{ t.greenhouse_context.digest }}</pre>
                   <p class="gh-ref-meta">
                     取数时间：{{ fmtFullTime(t.greenhouse_context.fetched_at) }}
@@ -4219,6 +4230,11 @@ onUnmounted(() => {
   background: #fafcfa; padding: 9px 11px; border-radius: 7px; margin: 6px 0 4px; color: #3c4a3c;
 }
 .gh-ref-meta { font-size: 11px; color: #8a968a; margin: 0; }
+.gh-ref-changed {
+  display: flex; align-items: center; gap: 5px; font-size: 11.5px;
+  color: #a06b00; background: #fffaf0; border-radius: 6px;
+  padding: 6px 9px; margin-bottom: 7px;
+}
 .gh-ctx-add {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 13px; border: 1px dashed #cfdccf; border-radius: 8px;

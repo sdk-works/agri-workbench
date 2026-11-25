@@ -87,6 +87,13 @@ export async function linkIdentity(repo, actor, provider, input) {
   const subject = String(me?.subject || "").trim();
   if (!subject) fail("温室平台返回的身份信息缺少 subject，无法关联", 502);
 
+  // 保存上游声明的棚范围快照。
+  // 为什么必须存：读取时手上只有服务令牌，没有用户令牌，没法再问一次"这个用户能看哪些棚"。
+  // 所以在建立关联时把上游的答案记下来，读取时用它约束范围。
+  // 快照会过期（见 IDENTITY_TTL_MS），过期后必须重新验证，不能用旧权限继续读。
+  const upstreamScope = Array.isArray(me.greenhouse_ids) ? me.greenhouse_ids.map(String) : [];
+  const scopeComplete = me.scope_complete !== false;
+
   // 同一温室账号不能同时绑到多个 AI 账号（否则权限边界会重叠）
   const all = await repo.list("greenhouse_identities", { tenant });
   const takenBy = all.find(
@@ -107,6 +114,9 @@ export async function linkIdentity(repo, actor, provider, input) {
     updated_at: nowIso(),
     ai_user_id: aiUserId,
     greenhouse_user_id: subject,
+    // 上游声明的棚范围快照 + 是否完整（scope_complete=false 表示上游不支持棚级过滤）
+    upstream_greenhouse_ids: upstreamScope,
+    upstream_scope_complete: scopeComplete,
     // 记录"怎么验证的"，事后可审计。不是"谁声称的"。
     verified_by: "upstream_whoami",
     verified_at: nowIso(),
@@ -139,19 +149,38 @@ export async function unlinkIdentity(repo, actor, aiUserId) {
   return { ok: true, removed: 1 };
 }
 
-/** 取某 AI 用户已关联的温室身份；未关联返回 null。租户内查。 */
-export async function identityFor(repo, u) {
+/**
+ * 身份快照的有效期。超过后必须重新验证，不能拿旧权限继续读。
+ * 默认 24 小时：够一天班用，又不至于让离职/调岗的人长期留着权限。
+ */
+export const IDENTITY_TTL_MS =
+  Number(globalThis.process?.env?.GREENHOUSE_IDENTITY_TTL_HOURS || 24) * 3600_000;
+
+/**
+ * 取某 AI 用户已关联的温室身份；未关联返回 null。租户内查。
+ *
+ * 返回值里带 `stale`：过期后调用方必须拒绝读取，而不是继续用旧快照。
+ * 这是"授权缓存应短时且可撤销"的落点——撤销靠 unlinkIdentity，时效靠这个 TTL。
+ */
+export async function identityFor(repo, u, { now = Date.now() } = {}) {
   const tenant = tenantOf(u);
   const row = (await repo.list("greenhouse_identities", { tenant })).find(
     (x) => x.ai_user_id === u.id && x.status === "active",
   );
-  return row
-    ? {
-        greenhouse_user_id: row.greenhouse_user_id,
-        verified_at: row.verified_at,
-        verified_by: row.verified_by,
-      }
-    : null;
+  if (!row) return null;
+  const verifiedMs = Date.parse(row.verified_at || "");
+  const ageMs = Number.isNaN(verifiedMs) ? Infinity : now - verifiedMs;
+  return {
+    greenhouse_user_id: row.greenhouse_user_id,
+    verified_at: row.verified_at,
+    verified_by: row.verified_by,
+    upstream_greenhouse_ids: Array.isArray(row.upstream_greenhouse_ids)
+      ? row.upstream_greenhouse_ids
+      : [],
+    upstream_scope_complete: row.upstream_scope_complete !== false,
+    stale: ageMs > IDENTITY_TTL_MS,
+    age_hours: Number.isNaN(ageMs) ? null : Math.round(ageMs / 3600_000),
+  };
 }
 
 // ───────── 逐棚授权 ─────────

@@ -37,6 +37,7 @@ const series = ref(null);
 const photos = ref(null);
 const seriesMetric = ref("air_temperature");
 const photoBroken = ref({});
+const blocked = ref(null); // 身份未绑定/过期时的说明
 
 const METRIC_META = {
   air_temperature: { label: "空气温度", unit: "°C", icon: Thermometer },
@@ -106,6 +107,8 @@ async function load() {
     }
     const r = await props.api("/greenhouses");
     list.value = r.items || [];
+    // 身份未绑定/过期：这不是"没有棚"，要单独说清楚
+    blocked.value = r.blocked || null;
     if (list.value.length && !active.value) {
       await pick(list.value[0].id);
     }
@@ -255,7 +258,11 @@ onMounted(load);
           <span>我的棚区</span>
           <button class="gh-icon-btn" @click="load" :title="'刷新'"><RefreshCw :size="14" /></button>
         </div>
-        <div v-if="!list.length" class="gh-list-empty">
+        <div v-if="!list.length && blocked" class="gh-list-empty gh-blocked">
+          <AlertTriangle :size="14" />
+          <span>{{ blocked.message }}</span>
+        </div>
+        <div v-else-if="!list.length" class="gh-list-empty">
           暂无授权棚区。需要管理员在「组织与权限」里分配。
         </div>
         <button
@@ -279,7 +286,15 @@ onMounted(load);
 
       <!-- 右：详情 -->
       <section class="gh-detail">
-        <div v-if="!active" class="gh-loading">选择左侧棚区查看</div>
+        <div v-if="!active && blocked" class="gh-empty">
+          <AlertTriangle :size="28" />
+          <h3>{{ blocked.blocked === "identity_stale" ? "账号关联已过期" : "尚未关联温室账号" }}</h3>
+          <p>{{ blocked.message }}</p>
+          <div class="gh-empty-hint">
+            温室数据按"你是谁"授权，不是按 AI 账号授权。绑定后这里会显示你能看的棚。
+          </div>
+        </div>
+        <div v-else-if="!active" class="gh-loading">选择左侧棚区查看</div>
 
         <div v-else-if="detailErr" class="gh-empty bad small">
           <AlertTriangle :size="24" />
@@ -486,6 +501,8 @@ onMounted(load);
 .gh-icon-btn { border: none; background: transparent; cursor: pointer; color: #7b8a7b; padding: 4px; border-radius: 6px; }
 .gh-icon-btn:hover { background: #f2f6f2; }
 .gh-list-empty { padding: 18px 14px; font-size: 12.5px; color: #8a968a; line-height: 1.7; }
+.gh-blocked { display: flex; gap: 7px; align-items: flex-start; color: #a06b00; background: #fffaf0; border-radius: 8px; margin: 8px; }
+.gh-blocked svg { flex-shrink: 0; margin-top: 2px; }
 .gh-item { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 11px 14px; cursor: pointer; border-bottom: 1px solid #f5f8f5; }
 .gh-item:hover { background: #f7faf7; }
 .gh-item.active { background: #eef6ee; border-left: 3px solid #3f7d3f; }

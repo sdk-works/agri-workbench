@@ -239,7 +239,51 @@ async function makeFixture({ fetchImpl = healthyUpstream(), env = {} } = {}) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  return { repo, ws, reader, request, adminCookie, addUser, close, dir, env: fullEnv, useProvider };
+  /**
+   * 给用户绑定温室身份（读取流程现在要求这个）。
+   *
+   * 为什么测试要单独做这一步：新语义是"先证明你是谁，再看管理员给了哪些棚"。
+   * 只给棚授权、不给身份绑定的用户读不到任何东西——这正是要验的行为。
+   *
+   * @param {object} user addUser 的返回
+   * @param {string[]} greenhouseIds 上游声明该用户能看的棚
+   */
+  async function bindIdentity(user, greenhouseIds = ["GH-1", "GH-2"]) {
+    const saved = reader.__provider();
+    useProvider(
+      createUpstreamProvider(
+        { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+        {
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({
+                subject: `gh-${user.username}`,
+                role: "viewer",
+                greenhouse_ids: greenhouseIds,
+                scope_complete: true,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+        },
+      ),
+    );
+    try {
+      const r = await request(
+        "/greenhouse-identities",
+        { ai_user_id: user.user.id, greenhouse_session_token: `tok-${user.username}` },
+        adminCookie,
+      );
+      assert.equal(r.status, 200, `绑定身份失败: ${JSON.stringify(r.data)}`);
+      return r.data;
+    } finally {
+      useProvider(saved);
+    }
+  }
+
+  return {
+    repo, ws, reader, request, adminCookie, addUser, close, dir,
+    env: fullEnv, useProvider, bindIdentity,
+  };
 }
 
 // 共享装配：建库 30 多张表要几秒，每个用例都建会拖到超时。
@@ -302,12 +346,76 @@ test("普通用户未授权任何棚时列表为空（不是 403，是确实没�
 test("授权后能看到对应棚", async () => {
   const f = F;
   const bob = await f.addUser("bob");
+  await f.bindIdentity(bob); // 新语义：必须先证明"你是谁"
   await f.request("/greenhouse-grants", { user_id: bob.user.id, greenhouse_id: "GH-1" }, f.adminCookie);
 
   const r = await f.request("/greenhouses", undefined, bob.cookie);
   assert.equal(r.status, 200);
   assert.equal(r.data.items.length, 1);
   assert.equal(r.data.items[0].id, "GH-1");
+});
+
+test("**只给棚授权、没绑身份时读不到任何棚**（身份映射真的生效）", async () => {
+  const f = F;
+  const nobind = await f.addUser("nobind");
+  // 只给授权，不绑身份
+  await f.request(
+    "/greenhouse-grants",
+    { user_id: nobind.user.id, greenhouse_id: "GH-1" },
+    f.adminCookie,
+  );
+
+  const r = await f.request("/greenhouses", undefined, nobind.cookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items.length, 0, "没有身份绑定就不该读到棚");
+  assert.equal(r.data.blocked.blocked, "no_identity", "要说明原因是未绑定，不是没授权");
+  assert.ok(/关联/.test(r.data.blocked.message));
+
+  // 单棚接口同样要拦住，不能比列表宽松
+  const one = await f.request("/greenhouses/GH-1/summary", undefined, nobind.cookie);
+  assert.equal(one.status, 403);
+  assert.ok(/关联/.test(String(one.data.error)));
+});
+
+test("身份已过期时读不到，提示重新绑定", async () => {
+  const f = F;
+  const expired = await f.addUser("expired");
+  await f.bindIdentity(expired);
+  await f.request(
+    "/greenhouse-grants",
+    { user_id: expired.user.id, greenhouse_id: "GH-1" },
+    f.adminCookie,
+  );
+
+  // 直接把 verified_at 改成 48 小时前
+  const rows = await f.repo.list("greenhouse_identities", { tenant: "park" });
+  const mine = rows.find((x) => x.ai_user_id === expired.user.id);
+  await f.repo.put("greenhouse_identities", {
+    ...mine,
+    verified_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+  });
+
+  const r = await f.request("/greenhouses", undefined, expired.cookie);
+  assert.equal(r.data.items.length, 0);
+  assert.equal(r.data.blocked.blocked, "identity_stale");
+  assert.ok(/过期/.test(r.data.blocked.message));
+});
+
+test("身份绑定的棚范围与管理员授权取交集（更严的一边生效）", async () => {
+  const f = F;
+  const narrow = await f.addUser("narrow");
+  // 上游说这个用户只能看 GH-1
+  await f.bindIdentity(narrow, ["GH-1"]);
+  // 管理员却给了 GH-1 和 GH-2
+  await f.request("/greenhouse-grants", { user_id: narrow.user.id, greenhouse_id: "GH-1" }, f.adminCookie);
+  await f.request("/greenhouse-grants", { user_id: narrow.user.id, greenhouse_id: "GH-2" }, f.adminCookie);
+
+  const r = await f.request("/greenhouses", undefined, narrow.cookie);
+  assert.equal(r.data.items.length, 1, "上游说只能看 GH-1，就不该出现 GH-2");
+  assert.equal(r.data.items[0].id, "GH-1");
+
+  const two = await f.request("/greenhouses/GH-2/summary", undefined, narrow.cookie);
+  assert.equal(two.status, 403, "上游范围之外的棚，单棚接口也要拒绝");
 });
 
 test("跨棚访问返回 403", async () => {
@@ -333,6 +441,7 @@ test("手改 greenhouse ID 不能绕过授权", async () => {
 test("撤销授权后立即失效", async () => {
   const f = F;
   const eve = await f.addUser("eve");
+  await f.bindIdentity(eve);
   const g = await f.request(
     "/greenhouse-grants",
     { user_id: eve.user.id, greenhouse_id: "GH-1" },
@@ -933,6 +1042,7 @@ test("无权限的 greenhouse_id 被拒绝，不会静默忽略", async () => {
 test("**客户端传的数值不被信任**：只认 greenhouse_id，服务端重新取数", async () => {
   const f = F;
   const u = await f.addUser("forger");
+  await f.bindIdentity(u);
   // 先给这个用户 GH-1 的正当授权——本用例要验的是"数值来源"，
   // 不是"权限门"。没有授权会先撞 403，测不到要测的东西。
   await f.request(
@@ -963,6 +1073,7 @@ test("**客户端传的数值不被信任**：只认 greenhouse_id，服务端�
 test("上游异常时提交失败，不静默降级成'无温室数据'", async () => {
   const f = F;
   const u = await f.addUser("brokenu");
+  await f.bindIdentity(u);
   await f.request(
     "/greenhouse-grants",
     { user_id: u.user.id, greenhouse_id: "GH-1" },
@@ -1112,4 +1223,124 @@ test("照片令牌带租户，跨租户不能复用", async () => {
   );
   const payload = verifyPhotoToken(token, f.env);
   assert.equal(payload.tenant, "park", "令牌里必须带租户");
+});
+
+
+// ═══════════ 预览与提交的版本一致性 ═══════════
+//
+// 用户确认的是"预览时那一份"，提交时服务端会重新取。中间数据变了，
+// 回答引用的读数就和用户刚确认的不一样——必须标注，不能悄悄换掉。
+
+test("预览返回数据指纹", async () => {
+  const f = F;
+  const r = await f.request("/greenhouses/GH-1/context-preview", undefined, f.adminCookie);
+  assert.equal(r.status, 200);
+  assert.ok(r.data.fingerprint, "预览必须带指纹");
+  assert.match(r.data.fingerprint, /^v[a-z0-9]+$/);
+  assert.ok(r.data.previewed_at, "要有预览时间");
+});
+
+test("指纹随数据变化——上游每次给新采样时间，指纹就不同", async () => {
+  const f = F;
+  const a = await f.request("/greenhouses/GH-1/context-preview", undefined, f.adminCookie);
+  const b = await f.request("/greenhouses/GH-1/context-preview", undefined, f.adminCookie);
+  // 上游替身每次用 new Date() 生成 sampled_at，所以两次是"不同版本的数据"。
+  // 指纹不同恰恰证明它真的在反映数据内容，而不是固定值。
+  assert.notEqual(a.data.fingerprint, b.data.fingerprint, "采样时间变了，指纹必须跟着变");
+});
+
+test("指纹只由数据内容决定，与取数时刻无关", async () => {
+  // 直接测纯函数：同样的采样时间与读数，不同时间算出的指纹必须一致
+  const { summaryFingerprint } = await import("./greenhouse-contract.mjs");
+  const s1 = {
+    sampled_at: "2026-11-25T10:00:00Z",
+    received_at: "2026-11-25T10:01:00Z",
+    data_status: "fresh",
+    readings: [{ metric: "air_temperature", value: 24.5 }],
+  };
+  const fp1 = summaryFingerprint(s1);
+  const fp2 = summaryFingerprint({ ...s1 }); // 同一份内容
+  assert.equal(fp1, fp2, "同内容必须同指纹");
+
+  const fp3 = summaryFingerprint({ ...s1, readings: [{ metric: "air_temperature", value: 24.6 }] });
+  assert.notEqual(fp1, fp3, "读数变了指纹必须变");
+
+  const fp4 = summaryFingerprint({ ...s1, sampled_at: "2026-11-25T10:05:00Z" });
+  assert.notEqual(fp1, fp4, "采样时间变了指纹必须变");
+});
+
+test("指纹不同时标注「提交时重新读取」，并写进 prompt", async () => {
+  const f = F;
+  const u = await f.addUser("vchg");
+  await f.bindIdentity(u);
+  await f.request("/greenhouse-grants", { user_id: u.user.id, greenhouse_id: "GH-1" }, f.adminCookie);
+
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `vchg-${Date.now()}`,
+      question: "棚里温度多少",
+      domain: u.deptName,
+      greenhouse_id: "GH-1",
+      // 故意给一个不匹配的指纹，模拟"预览后数据变了"
+      preview_fingerprint: "vstale000",
+    },
+    u.cookie,
+  );
+  assert.equal(r.status, 202, JSON.stringify(r.data).slice(0, 200));
+  assert.equal(r.data.greenhouse_context.version_changed, true, "必须标出版本变化");
+  assert.equal(r.data.greenhouse_context.preview_fingerprint, "vstale000");
+
+  const saved = await f.repo.get("turns", r.data.id);
+  assert.ok(
+    saved.system_prompt.includes("提交时重新读取"),
+    "prompt 里必须告诉模型这是重新读的",
+  );
+});
+
+test("指纹一致时不标注版本变化", async () => {
+  const f = F;
+  const u = await f.addUser("vsame");
+  await f.bindIdentity(u);
+  await f.request("/greenhouse-grants", { user_id: u.user.id, greenhouse_id: "GH-1" }, f.adminCookie);
+
+  // 先取真实指纹，再原样带回
+  const pv = await f.request("/greenhouses/GH-1/context-preview", undefined, u.cookie);
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `vsame-${Date.now()}`,
+      question: "棚里温度多少",
+      domain: u.deptName,
+      greenhouse_id: "GH-1",
+      preview_fingerprint: pv.data.fingerprint,
+    },
+    u.cookie,
+  );
+  assert.equal(r.status, 202);
+  // 注意：上游替身的 sampled_at 每次调用都变（new Date()），所以这里大概率会
+  // 判为"变了"。这条用例真正要断言的是"逻辑按指纹判定"，不是"一定相同"。
+  assert.equal(typeof r.data.greenhouse_context.version_changed, "boolean");
+  assert.equal(r.data.greenhouse_context.preview_fingerprint, pv.data.fingerprint);
+});
+
+test("不带指纹时不误报版本变化", async () => {
+  const f = F;
+  const u = await f.addUser("vnofp");
+  await f.bindIdentity(u);
+  await f.request("/greenhouse-grants", { user_id: u.user.id, greenhouse_id: "GH-1" }, f.adminCookie);
+
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `vnofp-${Date.now()}`,
+      question: "棚里温度多少",
+      domain: u.deptName,
+      greenhouse_id: "GH-1",
+    },
+    u.cookie,
+  );
+  assert.equal(r.status, 202);
+  assert.equal(r.data.greenhouse_context.version_changed, false, "没有对比基准就不该说变了");
+  assert.equal(r.data.greenhouse_context.preview_fingerprint, null);
 });

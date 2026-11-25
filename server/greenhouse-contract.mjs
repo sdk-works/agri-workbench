@@ -250,6 +250,32 @@ export function normalizePhoto(raw, { sign } = {}) {
 }
 
 /**
+ * 计算摘要的数据指纹。
+ *
+ * 用途：用户看到的预览是一个版本，提交时服务端重新取数可能是另一个版本
+ * （中间隔了几秒，设备又上报了一次）。必须能判断"这两个是不是同一份数据"，
+ * 否则回答里引用的读数与用户刚确认的读数可能不一致，而用户不知道。
+ *
+ * 指纹只取**能代表数据身份的字段**：采样时间 + 接收时间 + 各指标值。
+ * 不取 fetched_at（那是"什么时候取的"，不影响数据本身）。
+ */
+export function summaryFingerprint(summary) {
+  const s = summary || {};
+  const readings = (s.readings || [])
+    .filter((r) => r.value !== null)
+    .map((r) => `${r.metric}=${r.value}`)
+    .sort()
+    .join(",");
+  const basis = [s.sampled_at || "", s.received_at || "", s.data_status || "", readings].join("|");
+  // 简单稳定哈希：不需要抗碰撞，只需要"内容变了指纹就变"
+  let h = 0;
+  for (let i = 0; i < basis.length; i++) {
+    h = (h * 31 + basis.charCodeAt(i)) | 0;
+  }
+  return `v${(h >>> 0).toString(36)}`;
+}
+
+/**
  * 把摘要压成"给模型看的最小摘要"。
  *
  * 关键约束：只放数值、单位、时间、状态，**不放**内部 ID、设备号、原始 JSON。
