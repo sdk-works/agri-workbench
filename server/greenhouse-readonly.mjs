@@ -95,11 +95,10 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     // ① AI 授权表
     const allowed = await accessibleGreenhouses(repo, u); // null = 管理员不限
 
-    // ③ 身份快照里的上游范围。
-    // 用 resolveScopeComplete 三态判定，**不能**简单写 `if (identity.upstream_scope_complete)`：
-    //   true      上游确实按用户过滤 → 棚列表是完整答案，可作约束
-    //   false     上游不支持过滤     → 棚列表不可信，**不作约束**（否则空列表会被当成"你没有棚"）
-    //   null      上游未声明         → 有范围就约束，空范围不约束
+    // ③ 身份快照里的上游范围。三态判定：
+    //   true       上游按用户过滤 → 棚列表是完整答案，作约束
+    //   false      上游明说不提供可信范围 → 按约定退回 AI 侧逐棚授权（唯一允许退回的情形）
+    //   undeclared 上游没声明（契约违规）→ **拒绝读取**，不推断、不退回授权表
     let identityScope = null;
     let scopeMode = "none";
     let scopeReason = "";
@@ -111,6 +110,18 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
       identityScope = r.scope;
       scopeMode = r.mode;
       scopeReason = r.reason;
+      // 契约违规：直接拒绝，连管理员也不放行。
+      // 为什么管理员也拒：连"上游有没有按用户过滤"都不知道时，
+      // 任何放行都是在猜。宁可让运维看到明确报错去补字段。
+      if (r.deny) {
+        return {
+          ids: new Set(),
+          identity,
+          reason: "scope_undeclared",
+          scope_mode: scopeMode,
+          scope_reason: scopeReason,
+        };
+      }
     }
 
     if (allowed === null && identityScope === null) {
@@ -137,6 +148,13 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
       // 身份问题给出可操作提示；其余一律 403，不区分"棚不存在"
       if (reason === "no_identity") fail("尚未关联温室账号，请先完成账号关联", 403);
       if (reason === "identity_stale") fail("温室账号关联已过期，请重新绑定", 403);
+      if (reason === "scope_undeclared") {
+        // 这是上游契约违规，不是用户权限问题。用 502 区分，方便运维定位。
+        fail(
+          "温室平台未返回 scope_complete 字段（契约要求必填），无法确认你的棚范围，已拒绝读取",
+          502,
+        );
+      }
       fail("无权访问该棚区", 403);
     }
     return true;
@@ -251,7 +269,9 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
             message:
               blocked === "identity_stale"
                 ? "温室账号关联已过期，请重新绑定后再查看"
-                : "尚未关联温室账号，请先在「组织与权限」里完成关联",
+                : blocked === "scope_undeclared"
+                  ? "温室平台未返回棚范围声明（scope_complete），无法确认权限，已拒绝读取。请联系温室平台侧补全该字段。"
+                  : "尚未关联温室账号，请先在「组织与权限」里完成关联",
             identity: identity
               ? { greenhouse_user_id: identity.greenhouse_user_id, age_hours: identity.age_hours }
               : null,

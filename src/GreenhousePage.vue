@@ -288,10 +288,20 @@ onMounted(load);
       <section class="gh-detail">
         <div v-if="!active && blocked" class="gh-empty">
           <AlertTriangle :size="28" />
-          <h3>{{ blocked.blocked === "identity_stale" ? "账号关联已过期" : "尚未关联温室账号" }}</h3>
+          <h3>{{
+            blocked.blocked === "identity_stale"
+              ? "账号关联已过期"
+              : blocked.blocked === "scope_undeclared"
+                ? "温室平台未声明棚范围"
+                : "尚未关联温室账号"
+          }}</h3>
           <p>{{ blocked.message }}</p>
           <div class="gh-empty-hint">
-            温室数据按"你是谁"授权，不是按 AI 账号授权。绑定后这里会显示你能看的棚。
+            {{
+              blocked.blocked === "scope_undeclared"
+                ? "温室平台没有返回 scope_complete 字段，无法判断你的棚范围是否可信。这是接口契约问题，不是权限问题，需要温室平台侧补全该字段。"
+                : '温室数据按"你是谁"授权，不是按 AI 账号授权。绑定后这里会显示你能看的棚。'
+            }}
           </div>
         </div>
         <div v-else-if="!active" class="gh-loading">选择左侧棚区查看</div>

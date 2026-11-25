@@ -353,20 +353,35 @@ test("scope_complete=false 即使给了列表也不作约束", () => {
   assert.equal(r.scope, null, "不支持过滤时给的列表可能是全量，不能当个人授权");
 });
 
-test("scope_complete 缺失但给了列表：按列表约束", () => {
+test("**scope_complete 缺失时拒绝读取**（契约要求必填，不推断）", () => {
   const r = resolveScopeComplete(undefined, ["GH-1"]);
-  assert.equal(r.mode, "unknown");
-  assert.deepEqual([...r.scope], ["GH-1"]);
+  assert.equal(r.mode, "undeclared");
+  assert.equal(r.deny, true, "缺失就是契约违规，必须拒绝，不能按列表放行");
+  assert.equal(r.scope.size, 0, "拒绝时范围为空集");
 });
 
-test("**scope_complete 缺失且列表为空：不作约束**（不误判为没棚）", () => {
+test("**scope_complete 缺失且列表为空时也拒绝**（不退回 AI 授权表）", () => {
   const r = resolveScopeComplete(undefined, []);
-  assert.equal(r.mode, "unknown");
-  assert.equal(r.scope, null, "什么都没说时，不能把空当成'没有棚'");
+  assert.equal(r.mode, "undeclared");
+  assert.equal(r.deny, true);
+  // 这是本轮审核指出的边界：早期实现此时走"不作约束"，
+  // 等于把"上游没说"当成"上游没限制"，会退回 AI 授权表放行。
+  assert.equal(r.scope, new Set() && r.scope, "必须是空集，不能是 null（null 表示不约束）");
+  assert.notEqual(r.scope, null, "scope 为 null 会被当成'不约束'，绝不能这样");
 });
 
-test("scope_complete=null 与 undefined 行为一致", () => {
-  assert.deepEqual(resolveScopeComplete(null, []), resolveScopeComplete(undefined, []));
+test("scope_complete=null 与 undefined 一样拒绝", () => {
+  for (const v of [null, undefined]) {
+    const r = resolveScopeComplete(v, []);
+    assert.equal(r.deny, true, `${String(v)} 必须拒绝`);
+  }
+});
+
+test("只有明确 false 才允许退回 AI 侧授权（唯一例外）", () => {
+  const r = resolveScopeComplete(false, []);
+  assert.equal(r.mode, "unfiltered");
+  assert.equal(r.deny, false, "明确声明不支持过滤时，按约定退回 AI 授权表");
+  assert.equal(r.scope, null, "scope 为 null 表示不加上游约束");
 });
 
 // ═══════════ 数据指纹 ═══════════

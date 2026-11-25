@@ -254,15 +254,23 @@ export function normalizePhoto(raw, { sign } = {}) {
 /**
  * 判定上游的 `scope_complete` 该按哪种语义处理。
  *
- * 为什么单独抽成纯函数：这个字段的三种取值行为完全不同，写错会造成
- * "绑定成功却看不到棚"这种很难排查的故障。抽出来才能单测覆盖全部三种。
+ * **该字段是必填的**（见 integration/greenhouse-read-api.yaml）。三种取值行为完全不同，
+ * 写错会造成两类故障：
+ *   · 把 false 当 true  → 空列表被当成"你没有任何棚"（拒绝访问，用户看不到数据）
+ *   · 把缺失当 false    → 上游没声明时退回 AI 授权表（**越权放行**）
+ * 后者更危险，所以缺失一律拒绝读取，不做"宽松推断"。
  *
- * @param {boolean|undefined} declared 上游声明的值（原样，不要预先 `!== false`）
+ * 为什么缺失不推断：早期版本对"缺失 + 有列表"按列表约束、"缺失 + 空列表"不作约束。
+ * 后者等于把"上游什么都没说"当成"上游没有限制"，一旦真实接口漏传该字段且返回空列表，
+ * AI 侧就只按自己的授权表放行——而 AI 侧授权表是"管理员给了哪些棚"，
+ * 不代表"这个温室账号真的能看这些棚"。两个概念不能混。
+ *
+ * @param {boolean|undefined|null} declared 上游声明的值（原样，不要预先 `!== false`）
  * @param {string[]} greenhouseIds 上游给的棚列表
- * @returns {{mode:"filtered"|"unfiltered"|"unknown", scope:Set<string>|null, reason:string}}
+ * @returns {{mode:"filtered"|"unfiltered"|"undeclared", scope:Set<string>|null, deny:boolean, reason:string}}
  *   filtered   → 上游确实按用户过滤，棚列表是完整答案，可作为约束
- *   unfiltered → 上游不支持按用户过滤，棚列表不可信，**不能**当约束（否则会误判为空）
- *   unknown    → 上游没声明；有范围就当约束，空范围则不敢当约束
+ *   unfiltered → 上游明确说不提供可信棚范围，按约定退回 AI 侧逐棚授权
+ *   undeclared → 上游没声明（契约违规），**拒绝读取**
  */
 export function resolveScopeComplete(declared, greenhouseIds = []) {
   const ids = Array.isArray(greenhouseIds) ? greenhouseIds.map(String) : [];
@@ -271,31 +279,28 @@ export function resolveScopeComplete(declared, greenhouseIds = []) {
     return {
       mode: "filtered",
       scope: new Set(ids),
+      deny: false,
       reason: "上游声明已按用户过滤，棚列表即完整范围",
     };
   }
   if (declared === false) {
-    // 关键分支：上游明确说"我不过滤"，那它给的空列表/全量列表都不能当授权依据。
-    // 早期版本把这种情况按"完整范围"处理，于是空列表被当成"你没有任何棚"。
+    // 只有"明确声明不支持过滤"才退回 AI 侧逐棚授权。
+    // 这是唯一允许退回的情形，且必须由上游明说，不能由我们推断。
     return {
       mode: "unfiltered",
       scope: null,
-      reason: "上游声明不支持按用户过滤，棚列表不作为授权依据",
+      deny: false,
+      reason: "上游声明不提供可信棚范围，按约定退回 AI 侧逐棚授权",
     };
   }
 
-  // 没声明：有范围就信范围（至少不会误判为空），空范围就不敢当约束
-  if (ids.length > 0) {
-    return {
-      mode: "unknown",
-      scope: new Set(ids),
-      reason: "上游未声明过滤能力，按返回的棚列表约束",
-    };
-  }
+  // 缺失/null：契约违规。拒绝读取，不推断、不退回授权表。
   return {
-    mode: "unknown",
-    scope: null,
-    reason: "上游未声明过滤能力且未返回棚列表，不作为授权依据",
+    mode: "undeclared",
+    scope: new Set(),
+    deny: true,
+    reason:
+      "上游未声明 scope_complete（契约要求必填），无法判断棚范围是否可信，已拒绝读取",
   };
 }
 

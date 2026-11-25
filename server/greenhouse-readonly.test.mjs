@@ -1513,3 +1513,191 @@ test("适配层对 scope_complete 缺失返回 undefined，不伪造默认值", 
     f.useProvider(saved);
   }
 });
+
+
+// ═══════════ scope_complete 缺失 → 拒绝读取 ═══════════
+//
+// 本轮审核指出的边界：契约要求必填，缺失时不能"宽松推断"、不能退回 AI 授权表。
+// 因为 AI 授权表表达的是"管理员给了哪些棚"，不等于"这个温室账号真的能看这些棚"。
+
+test("**上游漏传 scope_complete 时，绑定成功但读取被拒**", async () => {
+  const f = F;
+  const u = await f.addUser("nomissing");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/v1/ai/whoami") {
+            // 漏传 scope_complete
+            return new Response(
+              JSON.stringify({ subject: "gh-nomissing", greenhouse_ids: [] }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ items: [{ id: "GH-1", name: "1号棚" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    ),
+  );
+  try {
+    // 绑定本身成功（身份验证通过）
+    const link = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    assert.equal(link.status, 200, "身份验证本身是通过的");
+
+    // 库里存的应该是 null（未声明），不能是 true
+    const rows = await f.repo.list("greenhouse_identities", { tenant: "park" });
+    const mine = rows.find((x) => x.ai_user_id === u.user.id);
+    assert.strictEqual(mine.upstream_scope_complete, null, "缺失要存 null，不能默认 true");
+
+    // 即使管理员给了授权，读取也必须被拒
+    await f.request(
+      "/greenhouse-grants",
+      { user_id: u.user.id, greenhouse_id: "GH-1" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses", undefined, u.cookie);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.items.length, 0, "缺字段时不能退回 AI 授权表放行");
+    assert.equal(r.data.blocked.blocked, "scope_undeclared");
+    assert.ok(/scope_complete/.test(r.data.blocked.message), "提示里要点明缺哪个字段");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("**缺字段时单棚接口返回 502**（契约违规不是权限问题）", async () => {
+  const f = F;
+  const u = await f.addUser("nomissing2");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/v1/ai/whoami") {
+            return new Response(JSON.stringify({ subject: "gh-nomissing2", greenhouse_ids: ["GH-1"] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    ),
+  );
+  try {
+    await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    await f.request(
+      "/greenhouse-grants",
+      { user_id: u.user.id, greenhouse_id: "GH-1" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses/GH-1/summary", undefined, u.cookie);
+    assert.equal(r.status, 502, "契约违规用 502，与权限问题(403)区分，方便运维定位");
+    assert.ok(/scope_complete/.test(String(r.data.error)));
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("**缺字段时连管理员也拒绝**（不猜）", async () => {
+  const f = F;
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ subject: "x", greenhouse_ids: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    ),
+  );
+  try {
+    // 管理员绑定身份（用于让 identity 存在）
+    const adminRows = await f.repo.list("users", { tenant: "park" });
+    const admin = adminRows.find((x) => x.role === "admin");
+    await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: admin.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses", undefined, f.adminCookie);
+    assert.equal(
+      r.data.items.length,
+      0,
+      "连'上游有没有过滤'都不知道时，管理员也不该放行——任何放行都是猜",
+    );
+    assert.equal(r.data.blocked.blocked, "scope_undeclared");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("上游明确 false 时退回 AI 授权表（唯一允许退回的情形）", async () => {
+  const f = F;
+  const u = await f.addUser("explicitfalse");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/v1/ai/whoami") {
+            return new Response(
+              JSON.stringify({ subject: "gh-explicitfalse", greenhouse_ids: [], scope_complete: false }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ items: [{ id: "GH-1", name: "1号棚" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    ),
+  );
+  try {
+    await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: u.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    await f.request(
+      "/greenhouse-grants",
+      { user_id: u.user.id, greenhouse_id: "GH-1" },
+      f.adminCookie,
+    );
+
+    const r = await f.request("/greenhouses", undefined, u.cookie);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.items.length, 1, "上游明说不提供可信范围时，按约定用 AI 授权表");
+    assert.equal(r.data.blocked, null, "这不是被阻断，是正常退回");
+  } finally {
+    f.useProvider(saved);
+  }
+});
