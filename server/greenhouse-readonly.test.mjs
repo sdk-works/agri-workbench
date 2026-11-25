@@ -147,10 +147,12 @@ async function makeFixture({ fetchImpl = healthyUpstream(), env = {} } = {}) {
     return reader;
   }
 
+  // 至少启用 local，否则 createTurn 会以"没有可用问答模型"503 退出，
+  // 温室上下文根本走不到 —— 那样测的就不是上下文链路了。
   const gateway = {
     publicConfig: () => ({ local: { model: "m" }, cloud: { model: "m" } }),
     fallbackEnabled: () => false,
-    roleEnabled: () => false,
+    roleEnabled: (r) => r === "local",
     roleSupportsImage: () => false,
     modelFor: () => "m",
     judge: async () => ({}),
@@ -199,6 +201,11 @@ async function makeFixture({ fetchImpl = healthyUpstream(), env = {} } = {}) {
   const adminCookie = login.cookie;
 
   let seq = 0;
+  // 取一个**合法领域**的部门：部门列表里还有「车间管理」「车间制造」这类
+  // 不在可用领域内的部门，选到它们会让提问被判 403「无权在该部门提问」，
+  // 那样测到的是权限门而不是温室上下文链路。
+  const depts = (await request("/departments", undefined, adminCookie)).data.items || [];
+  const firstDept = depts.find((d) => domains.includes(d.name)) || depts[0];
   async function addUser(prefix, role = "employee") {
     seq += 1;
     const uname = `${prefix}${seq}`;
@@ -209,15 +216,20 @@ async function makeFixture({ fetchImpl = healthyUpstream(), env = {} } = {}) {
         password: "user-pass-12345",
         name: uname,
         role,
-        domains,
-        dept_ids: [],
+        domains: firstDept ? [firstDept.name] : domains,
+        dept_ids: firstDept ? [firstDept.id] : [],
         active: true,
       },
       adminCookie,
     );
     assert.equal(out.status, 201, JSON.stringify(out.data));
     const l = await request("/auth/login", { username: uname, password: "user-pass-12345" });
-    return { cookie: l.cookie, user: l.data.user, username: uname };
+    return {
+      cookie: l.cookie,
+      user: l.data.user,
+      username: uname,
+      deptName: firstDept ? firstDept.name : domains[0],
+    };
   }
 
   async function close() {
@@ -366,60 +378,196 @@ test("非管理员不能分配棚权限", async () => {
 
 // ═══════════ 身份关联 ═══════════
 
-test("没有经上游验证的 subject 时拒绝建立关联", async () => {
+test("不给用户令牌时拒绝建立关联（不能只填 ID）", async () => {
   const f = F;
   const hank = await f.addUser("hank");
   const r = await f.request(
     "/greenhouse-identities",
-    { ai_user_id: hank.user.id, greenhouse_user_id: "gh-999" }, // 没给 verified_subject
+    { ai_user_id: hank.user.id }, // 什么令牌都不给
     f.adminCookie,
   );
-  assert.equal(r.status, 409, "不允许手工填 ID 就绑上");
+  assert.equal(r.status, 409, "必须要求用户令牌，不能只填一个 ID");
+  assert.ok(/会话令牌/.test(String(r.data.error)));
 });
 
-test("声明的 ID 与验证结果不一致时拒绝", async () => {
+test("**自证式 verified_subject 不再被接受**（原漏洞）", async () => {
   const f = F;
   const iris = await f.addUser("iris");
+  // 这是旧实现的通过方式：两个字段填一样的值。现在必须被拒。
   const r = await f.request(
     "/greenhouse-identities",
     {
       ai_user_id: iris.user.id,
-      greenhouse_user_id: "gh-999",
-      verified_subject: "gh-different",
+      greenhouse_user_id: "gh-any-id-i-typed",
+      verified_subject: "gh-any-id-i-typed",
     },
     f.adminCookie,
   );
-  assert.equal(r.status, 409);
+  assert.equal(r.status, 409, "填两个相同字符串不能算验证通过");
 });
 
-test("验证一致时建立关联成功", async () => {
+test("用户令牌无效时拒绝（上游返回 401）", async () => {
+  const f = F;
+  const joe = await f.addUser("joe");
+  const saved = f.reader.__provider();
+  // 换一个"令牌一律无效"的上游
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ error: "invalid token" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    ),
+  );
+  try {
+    const r = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: joe.user.id, greenhouse_session_token: "forged-token" },
+      f.adminCookie,
+    );
+    assert.equal(r.status, 409, "上游说令牌无效，就不能建立关联");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("上游用用户令牌确认身份后建立关联成功", async () => {
   const f = F;
   const jack = await f.addUser("jack");
-  const r = await f.request(
-    "/greenhouse-identities",
-    {
-      ai_user_id: jack.user.id,
-      greenhouse_user_id: "gh-user-1",
-      verified_subject: "gh-user-1",
-      note: "测试关联",
-    },
-    f.adminCookie,
+  const saved = f.reader.__provider();
+  // 上游按"用户令牌"返回 subject，模拟真实行为
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async (url, init) => {
+          const auth = init?.headers?.Authorization || "";
+          const userToken = auth.replace("Bearer ", "");
+          // 只有这个令牌能通过——证明用的是用户令牌而不是服务令牌
+          if (userToken !== "valid-user-token") {
+            return new Response(JSON.stringify({ error: "bad token" }), { status: 401 });
+          }
+          return new Response(
+            JSON.stringify({ subject: "gh-user-from-upstream", role: "viewer", greenhouse_ids: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    ),
   );
-  assert.equal(r.status, 200);
-  assert.equal(r.data.ok, true);
+  try {
+    const r = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: jack.user.id, greenhouse_session_token: "valid-user-token", note: "测试" },
+      f.adminCookie,
+    );
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.greenhouse_user_id, "gh-user-from-upstream", "subject 必须来自上游返回");
+    assert.equal(r.data.verified_by, "upstream_whoami", "要记录验证方式，不是谁声称的");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("服务令牌不能冒充用户令牌", async () => {
+  const f = F;
+  const kim = await f.addUser("kim");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "super-secret-upstream-token" },
+      {
+        fetchImpl: async (url, init) => {
+          const auth = init?.headers?.Authorization || "";
+          // 上游只认用户令牌；服务令牌一律 401
+          if (auth === "Bearer super-secret-upstream-token") {
+            return new Response(JSON.stringify({ error: "service token not allowed for user identity" }), { status: 401 });
+          }
+          return new Response(JSON.stringify({ subject: "x" }), { status: 200, headers: { "content-type": "application/json" } });
+        },
+      },
+    ),
+  );
+  try {
+    const r = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: kim.user.id, greenhouse_session_token: "super-secret-upstream-token" },
+      f.adminCookie,
+    );
+    assert.equal(r.status, 409, "拿服务令牌当用户令牌必须失败");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+test("同一温室账号不能绑到两个 AI 账号", async () => {
+  const f = F;
+  const a1 = await f.addUser("dup1");
+  const a2 = await f.addUser("dup2");
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ subject: "same-gh-user" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    ),
+  );
+  try {
+    const r1 = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: a1.user.id, greenhouse_session_token: "t1" },
+      f.adminCookie,
+    );
+    assert.equal(r1.status, 200);
+    const r2 = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: a2.user.id, greenhouse_session_token: "t2" },
+      f.adminCookie,
+    );
+    assert.equal(r2.status, 409, "一个温室账号绑两个 AI 账号会让权限边界重叠");
+  } finally {
+    f.useProvider(saved);
+  }
 });
 
 test("解除关联后身份查不到", async () => {
   const f = F;
   const kate = await f.addUser("kate");
-  await f.request(
-    "/greenhouse-identities",
-    { ai_user_id: kate.user.id, greenhouse_user_id: "gh-user-1", verified_subject: "gh-user-1" },
-    f.adminCookie,
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "svc" },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ subject: "gh-kate" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    ),
   );
-  const r = await f.request(`/greenhouse-identities/${kate.user.id}`, {}, f.adminCookie, "DELETE");
-  assert.equal(r.status, 200);
-  assert.equal(r.data.removed, 1);
+  try {
+    const link = await f.request(
+      "/greenhouse-identities",
+      { ai_user_id: kate.user.id, greenhouse_session_token: "t" },
+      f.adminCookie,
+    );
+    assert.equal(link.status, 200);
+    const r = await f.request(`/greenhouse-identities/${kate.user.id}`, {}, f.adminCookie, "DELETE");
+    assert.equal(r.status, 200);
+    assert.equal(r.data.removed, 1);
+  } finally {
+    f.useProvider(saved);
+  }
 });
 
 // ═══════════ 数据真实性 ═══════════
@@ -702,4 +850,266 @@ test("上下文预览列出会发什么、不会发什么", async () => {
   assert.ok(Array.isArray(r.data.will_send));
   assert.ok(r.data.will_not_send.some((x) => x.includes("照片")), "必须说明默认不发照片");
   assert.ok(!r.data.digest.includes("uuid"), "摘要里不能有内部 ID");
+});
+
+
+// ═══════════ 关键：确认后的数据真的进入模型 ═══════════
+//
+// 这是之前最大的缺陷：前端只把摘要存在 ghContext 里显示，
+// /turns 请求没带，createTurn 也没处理 → 模型根本收不到。
+// 下面这几条必须证明"数据进了 system_prompt"。
+
+test("提交问题时带 greenhouse_id，数据进入 system_prompt", async () => {
+  const f = F;
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `gh-ctx-${Date.now()}`,
+      question: "现在棚里温度合适吗",
+      domain: domains[0],
+      greenhouse_id: "GH-1",
+    },
+    f.adminCookie,
+  );
+  assert.equal(r.status, 202, "turns 是异步创建，返回 202");
+
+  // 返回体里必须有 greenhouse_context，前端据此显示"模型看到了什么"
+  assert.ok(r.data.greenhouse_context, "轮次必须记录温室上下文");
+  assert.equal(r.data.greenhouse_context.greenhouse_id, "GH-1");
+  assert.ok(
+    r.data.greenhouse_context.digest.includes("1号棚"),
+    "摘要里要有棚名",
+  );
+
+  // 关键：system_prompt 里必须真的有这段数据。
+  // safeTurn 会删掉 system_prompt，所以直接查库。
+  const saved = await f.repo.get("turns", r.data.id);
+  assert.ok(saved.system_prompt, "必须存了 system_prompt");
+  assert.ok(
+    saved.system_prompt.includes("用户本次关联了温室实时数据"),
+    "prompt 里必须有温室数据段",
+  );
+  assert.ok(
+    saved.system_prompt.includes("24.5"),
+    "prompt 里必须包含实际读数（24.5 来自测试上游）",
+  );
+});
+
+test("不带 greenhouse_id 时 prompt 里没有温室段", async () => {
+  const f = F;
+  // 每个用户只能有 1 个排队任务，所以 /turns 用例各用独立用户，避免 429
+  const u = await f.addUser("noghu");
+  const r = await f.request(
+    "/turns",
+    { request_id: `nogh-${Date.now()}`, question: "番茄怎么育苗", domain: u.deptName },
+    u.cookie,
+  );
+  assert.equal(r.status, 202);
+  assert.equal(r.data.greenhouse_context, null, "没关联就是 null，不能是空对象");
+  const saved = await f.repo.get("turns", r.data.id);
+  assert.ok(
+    !saved.system_prompt.includes("用户本次关联了温室实时数据"),
+    "没关联就不该有温室段",
+  );
+});
+
+test("无权限的 greenhouse_id 被拒绝，不会静默忽略", async () => {
+  const f = F;
+  const nancy = await f.addUser("nancy");
+  // 没给 nancy 任何授权
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `noperm-${Date.now()}`,
+      question: "棚里温度多少",
+      domain: domains[0],
+      greenhouse_id: "GH-1",
+    },
+    nancy.cookie,
+  );
+  assert.equal(r.status, 403, "无权限必须报错，不能当成'没关联'继续答");
+});
+
+test("**客户端传的数值不被信任**：只认 greenhouse_id，服务端重新取数", async () => {
+  const f = F;
+  const u = await f.addUser("forger");
+  // 先给这个用户 GH-1 的正当授权——本用例要验的是"数值来源"，
+  // 不是"权限门"。没有授权会先撞 403，测不到要测的东西。
+  await f.request(
+    "/greenhouse-grants",
+    { user_id: u.user.id, greenhouse_id: "GH-1" },
+    f.adminCookie,
+  );
+  // 伪造一个摘要塞进请求——服务端必须忽略它
+  const r = await f.request(
+    "/turns",
+    {
+      request_id: `forged-${Date.now()}`,
+      question: "棚里温度多少",
+      domain: u.deptName,
+      greenhouse_id: "GH-1",
+      // 攻击者试图塞假数据
+      greenhouse_context: { digest: "伪造数据：温度 99°C", data_status: "fresh" },
+      digest: "伪造数据：温度 99°C",
+    },
+    u.cookie,
+  );
+  assert.equal(r.status, 202);
+  const saved = await f.repo.get("turns", r.data.id);
+  assert.ok(!saved.system_prompt.includes("99"), "客户端塞的假数值不能进 prompt");
+  assert.ok(saved.system_prompt.includes("24.5"), "必须是服务端实际取到的值");
+});
+
+test("上游异常时提交失败，不静默降级成'无温室数据'", async () => {
+  const f = F;
+  const u = await f.addUser("brokenu");
+  await f.request(
+    "/greenhouse-grants",
+    { user_id: u.user.id, greenhouse_id: "GH-1" },
+    f.adminCookie,
+  );
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "t" },
+      {
+        fetchImpl: async (url) => {
+          if (String(url).includes("/summary")) {
+            return new Response(JSON.stringify({ foo: "broken" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ subject: "x", greenhouse_ids: ["GH-1"] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    ),
+  );
+  try {
+    const r = await f.request(
+      "/turns",
+      {
+        request_id: `broken-${Date.now()}`,
+        question: "棚里温度多少",
+        domain: u.deptName,
+        greenhouse_id: "GH-1",
+      },
+      u.cookie,
+    );
+    assert.equal(r.status, 502, "取数失败必须报错，不能当成没数据继续答");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+// ═══════════ 状态三态 ═══════════
+
+test("status 的 live 表示实测可用，不是配置存在", async () => {
+  const f = F;
+  const r = await f.request("/greenhouse-status", undefined, f.adminCookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.state, "live");
+  assert.equal(r.data.live, true);
+  assert.ok(r.data.probe.checked_at, "要有探测时间");
+});
+
+test("上游连不上时 state=unreachable 且 live=false", async () => {
+  const f = F;
+  const saved = f.reader.__provider();
+  f.useProvider(
+    createUpstreamProvider(
+      { GREENHOUSE_UPSTREAM_BASE: "https://iot.example.test", GREENHOUSE_UPSTREAM_TOKEN: "t" },
+      {
+        fetchImpl: async () => {
+          throw Object.assign(Error("ECONNREFUSED"), { code: "ECONNREFUSED" });
+        },
+      },
+    ),
+  );
+  try {
+    const r = await f.request("/greenhouse-status?force=1", undefined, f.adminCookie);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.configured, true, "配置是有的");
+    assert.equal(r.data.state, "unreachable", "但连不上");
+    assert.equal(r.data.live, false, "不能因为配了就报 live");
+    assert.ok(r.data.probe.detail, "要给出失败原因");
+  } finally {
+    f.useProvider(saved);
+  }
+});
+
+// ═══════════ 租户隔离 ═══════════
+
+test("跨租户不能撤销别家的授权记录", async () => {
+  const f = F;
+  const oscar = await f.addUser("oscar");
+  const g = await f.request(
+    "/greenhouse-grants",
+    { user_id: oscar.user.id, greenhouse_id: "GH-1" },
+    f.adminCookie,
+  );
+  assert.equal(g.status, 201);
+
+  // 造一个别的租户的管理员，尝试撤销这条记录
+  const other = await f.addUser("otheradmin", "admin");
+  // 直接改库把 other 的租户改成另一个
+  const rec = await f.repo.get("users", other.user.id);
+  await f.repo.put("users", { ...rec, tenant: "other-tenant" });
+  const login = await f.request("/auth/login", {
+    username: other.username,
+    password: "user-pass-12345",
+  });
+
+  const r = await f.request(
+    `/greenhouse-grants/${g.data.id}`,
+    {},
+    login.cookie,
+    "DELETE",
+  );
+  assert.equal(r.status, 404, "跨租户撤销必须当作'记录不存在'");
+});
+
+test("跨租户看不到别家的授权列表", async () => {
+  const f = F;
+  const pete = await f.addUser("pete", "admin");
+  const rec = await f.repo.get("users", pete.user.id);
+  await f.repo.put("users", { ...rec, tenant: "another-tenant" });
+  const login = await f.request("/auth/login", {
+    username: pete.username,
+    password: "user-pass-12345",
+  });
+  const r = await f.request("/greenhouse-access", undefined, login.cookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items.length, 0, "别的租户的授权不能出现在这里");
+});
+
+test("跨租户不能给别家用户授权", async () => {
+  const f = F;
+  const quinn = await f.addUser("quinn", "admin");
+  const rec = await f.repo.get("users", quinn.user.id);
+  await f.repo.put("users", { ...rec, tenant: "third-tenant" });
+  const login = await f.request("/auth/login", {
+    username: quinn.username,
+    password: "user-pass-12345",
+  });
+  const victim = await f.addUser("victim");
+  const r = await f.request(
+    "/greenhouse-grants",
+    { user_id: victim.user.id, greenhouse_id: "GH-1" },
+    login.cookie,
+  );
+  assert.equal(r.status, 404, "目标用户不在本租户内，必须当作不存在");
+});
+
+test("照片令牌带租户，跨租户不能复用", async () => {
+  const f = F;
+  const token = signPhotoToken(
+    { photoId: "P1", greenhouseId: "GH-1", size: "thumb", tenant: "park" },
+    f.env,
+  );
+  const payload = verifyPhotoToken(token, f.env);
+  assert.equal(payload.tenant, "park", "令牌里必须带租户");
 });

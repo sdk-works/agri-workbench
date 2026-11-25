@@ -125,7 +125,14 @@ export function createUpstreamProvider(env = {}, opts = {}) {
   const st = upstreamStatus(env);
   if (!st.configured) throw new UpstreamNotConfigured(st.missing);
 
-  async function call(path, { query } = {}) {
+  /**
+   * 发起只读请求。
+   *
+   * `asUser` 传入用户会话令牌时，用它代替服务令牌——这是身份校验的关键：
+   * 验证"这个 AI 用户是不是那个温室用户"，必须由温室平台用**该用户自己的令牌**
+   * 来回答。用服务令牌去问，等于服务自己证明自己，谁都能通过。
+   */
+  async function call(path, { query, asUser } = {}) {
     const url = new URL(base + path);
     if (query) {
       for (const [k, v] of Object.entries(query)) {
@@ -142,7 +149,7 @@ export function createUpstreamProvider(env = {}, opts = {}) {
       res = await doFetch(url, {
         method: "GET", // 只读，写死
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${asUser || token}`,
           Accept: "application/json",
         },
         signal: ac.signal,
@@ -203,6 +210,33 @@ export function createUpstreamProvider(env = {}, opts = {}) {
         greenhouse_ids: Array.isArray(d.greenhouse_ids) ? d.greenhouse_ids.map(String) : [],
         // 上游能否做棚级过滤。false 表示它只能给全量，AI 必须完全依赖自己的授权表。
         scope_complete: d.scope_complete === true,
+      };
+    },
+
+    /**
+     * 用**用户自己的会话令牌**查身份。账号关联只认这个结果。
+     *
+     * 与 whoami() 的区别：whoami 用的是服务令牌，只能证明"服务能连上"，
+     * 不能证明"这个用户是谁"。关联场景必须用用户令牌，否则管理员可以
+     * 随便填两个相同的字符串通过检查——那正是之前的漏洞。
+     */
+    async whoamiWithUserToken(userToken) {
+      const t = String(userToken || "").trim();
+      if (!t) throw new UpstreamUnavailable("缺少用户令牌");
+      const d = await call(paths.whoami, { asUser: t });
+      if (!d || typeof d !== "object") {
+        throw new UpstreamShapeError("用户身份校验返回格式异常");
+      }
+      if (!d.subject) {
+        throw new UpstreamShapeError("用户身份校验缺少 subject 字段", {
+          got: Object.keys(d).slice(0, 8),
+        });
+      }
+      return {
+        subject: String(d.subject),
+        display_name: d.display_name ? String(d.display_name) : "",
+        role: d.role ? String(d.role) : "",
+        greenhouse_ids: Array.isArray(d.greenhouse_ids) ? d.greenhouse_ids.map(String) : [],
       };
     },
 

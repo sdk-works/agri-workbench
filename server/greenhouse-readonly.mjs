@@ -88,20 +88,79 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
     return items;
   }
 
+  // 连通性探测结果缓存。探一次要打上游，不能每次开页面都探。
+  // 60 秒过期：上游挂掉后最多一分钟内页面就会改口说"连不上"。
+  let probe = { at: 0, ok: false, detail: "", checked_at: "" };
+  const PROBE_TTL_MS = 60_000;
+
+  /**
+   * 真实探测上游是否可用。
+   *
+   * 为什么必须有这一步：`configured` 只能说明"环境变量填了"，
+   * 不代表地址可达、令牌有效、接口形状对。把 configured 当成 live 显示，
+   * 用户会以为"配置好了=实时可用"，实际可能一直是 502。
+   *
+   * 三种状态必须分开：
+   *   configured=false → 未接入（没配）
+   *   configured=true + probe.ok=false → 已配置但连不上（配错了/上游挂了）
+   *   configured=true + probe.ok=true  → 真的可用
+   */
+  async function probeUpstream({ force = false } = {}) {
+    if (!configured) return { ok: false, detail: "未配置上游", checked_at: "" };
+    if (!force && Date.now() - probe.at < PROBE_TTL_MS) return probe;
+    try {
+      const me = await provider.whoami();
+      probe = {
+        at: Date.now(),
+        ok: true,
+        detail: `已连通（身份 ${me.subject}${me.scope_complete ? "" : "，上游不支持棚级过滤"}）`,
+        checked_at: new Date().toISOString(),
+      };
+    } catch (e) {
+      probe = {
+        at: Date.now(),
+        ok: false,
+        detail: String(e?.message || e).slice(0, 200),
+        checked_at: new Date().toISOString(),
+      };
+    }
+    return probe;
+  }
+
   return {
-    status() {
+    // 身份关联需要拿到 provider 去验证用户令牌。做成方法而不是暴露字段，
+    // 是为了让"未配置时返回 null"这件事显式——调用方必须处理 null。
+    __provider: () => provider,
+
+    /**
+     * 状态。**`live` 表示"实测可用"，不是"配置存在"。**
+     * 早期版本用 `live = configured`，页面会把"填了环境变量"显示成"实时可用"。
+     * 现在 live 只有在探测通过时才为 true；探不通就明确说"已配置但连不上"。
+     */
+    async status({ probe: doProbe = true, force = false } = {}) {
       const st = upstreamStatus(env);
+      const p = doProbe ? await probeUpstream({ force }) : probe;
+      const live = st.configured && p.ok === true;
       return {
         configured: st.configured,
         missing: st.missing,
         base: st.base,
         token_present: st.token_present,
         thresholds,
-        // 明确告诉前端：现在能不能显示真实数据
-        live: st.configured,
-        note: st.configured
-          ? "上游已配置（只读）"
-          : `未接入：缺少 ${st.missing.join("、")}。页面显示「未接通」，不显示任何数值。`,
+        // 三态：not_configured / unreachable / live
+        state: !st.configured ? "not_configured" : p.ok ? "live" : "unreachable",
+        live,
+        probe: {
+          ok: p.ok === true,
+          detail: p.detail,
+          checked_at: p.checked_at,
+          cached: doProbe && Date.now() - probe.at < PROBE_TTL_MS,
+        },
+        note: !st.configured
+          ? `未接入：缺少 ${st.missing.join("、")}。页面显示「未接通」，不显示任何数值。`
+          : p.ok
+            ? "上游已连通（只读）"
+            : `已配置但连不上：${p.detail}。页面显示「已配置但连不上」，不显示任何数值。`,
       };
     },
 
@@ -113,6 +172,8 @@ export function createGreenhouseReader({ repo, env = {}, provider = null } = {})
       if (!withLatest) {
         return { items, live: true, count: items.length };
       }
+      // 走到这里说明上游调用成功了（visibleGreenhouses 已打通），
+      // 所以这里的 live:true 是有依据的，不是"配置存在"的推断。
 
       const out = [];
       for (const g of items) {

@@ -371,6 +371,14 @@ const ghPicker = ref({ open: false, list: [], loading: false, err: "" });
 const ghPreview = ref(null); // 预览中的摘要
 const ghContext = ref(null); // 已确认附加的摘要
 
+function fmtFullTime(t) {
+  if (!t) return "—";
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return "—";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 const statusText = (s) =>
   ({ fresh: "数据正常", stale: "数据已过期", offline: "设备离线", no_data: "无数据" })[s] || "状态未知";
 
@@ -838,6 +846,10 @@ async function ask() {
         domain: domain.value,
         deep: deep.value,
         conversation_id: conversationId.value || undefined,
+        // 只传 greenhouse_id，**不传数值**。
+        // 服务端会用它重新取数并校验权限——如果传数值，任何人改请求就能往
+        // prompt 里塞假的"棚内数据"，模型会当真。
+        greenhouse_id: ghContext.value?.greenhouse_id || undefined,
         image: pendingImage.value
           ? { data: pendingImage.value.data, mime: pendingImage.value.mime }
           : undefined,
@@ -847,6 +859,9 @@ async function ask() {
     question.value = "";
     pendingImage.value = null;
     draft.value = null;
+    // 本轮用完即清：温室数据是"这一问的现场情况"，不该悄悄沿用到下一问。
+    // 用户想继续用就再点一次「关联温室数据」，那时会重新取最新数据。
+    ghContext.value = null;
     await refresh();
   });
 }
@@ -2324,6 +2339,22 @@ onUnmounted(() => {
                     采用 {{ c.label }} 并结束另一条
                   </button>
                 </div>
+                <!-- 温室数据依据：让用户能确认"模型确实收到了这份数据"。
+                     之前只有前端 ghContext 在显示，模型根本收不到——
+                     这个区块是修复后新增的证据位。 -->
+                <details v-if="t.greenhouse_context" class="references gh-ref">
+                  <summary>
+                    本轮参考了温室数据：{{ t.greenhouse_context.greenhouse_name || t.greenhouse_context.greenhouse_id }}
+                    <span class="gh-ref-status" :class="t.greenhouse_context.data_status">
+                      {{ statusText(t.greenhouse_context.data_status) }}
+                    </span>
+                  </summary>
+                  <pre class="gh-ref-digest">{{ t.greenhouse_context.digest }}</pre>
+                  <p class="gh-ref-meta">
+                    取数时间：{{ fmtFullTime(t.greenhouse_context.fetched_at) }}
+                    <span v-if="!t.greenhouse_context.sampled_at"> · 采样时间未知</span>
+                  </p>
+                </details>
                 <details v-if="t.references?.length" class="references">
                   <summary>
                     本轮参考了 {{ t.references.length }} 个已审核资料片段
@@ -4167,7 +4198,27 @@ onUnmounted(() => {
 .crumb { display: flex; align-items: center; gap: 7px; }
 
 /* ── 问答里的温室上下文 ── */
-.gh-context-bar { margin-bottom: 10px; }
+/* 注意：style.css 里有 `.composer>div{display:flex;justify-content:space-between}`，
+   我的温室上下文条也是 composer 的直接子 div，会被那条规则命中，
+   导致内部按钮被挤成一条竖线。这里显式覆盖掉。 */
+.composer-v3 > .gh-context-bar {
+  display: block !important;
+  justify-content: flex-start !important;
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.gh-context-bar { margin-bottom: 12px; }
+.gh-ref { border-left: 3px solid #7ba87b; }
+.gh-ref-status { font-size: 10.5px; padding: 1px 7px; border-radius: 10px; margin-left: 6px; }
+.gh-ref-status.fresh { background: #e8f5e9; color: #2e7d32; }
+.gh-ref-status.stale { background: #fff4e0; color: #a06b00; }
+.gh-ref-status.offline { background: #fdecea; color: #b4442c; }
+.gh-ref-status.no_data { background: #f0f2f0; color: #7b8a7b; }
+.gh-ref-digest {
+  white-space: pre-wrap; font-family: inherit; font-size: 12px; line-height: 1.8;
+  background: #fafcfa; padding: 9px 11px; border-radius: 7px; margin: 6px 0 4px; color: #3c4a3c;
+}
+.gh-ref-meta { font-size: 11px; color: #8a968a; margin: 0; }
 .gh-ctx-add {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 13px; border: 1px dashed #cfdccf; border-radius: 8px;
@@ -4616,15 +4667,20 @@ select {
 }
 .form-bottom {
   display: flex;
-  gap: 20px;
+  gap: 14px;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
 }
 .form-bottom small {
   font-size: 11px;
   line-height: 1.8;
   color: #7f8b81;
   max-width: 75%;
+  /* flex 项默认 min-width:auto，但中文没有断词点，会被压到 1 个字符宽后逐字竖排。
+     这是基线就有的问题（原来这一行文字也在），顺手修掉。 */
+  flex: 1 1 auto;
+  min-width: 12em;
 }
 .references {
   font-size: 12px;

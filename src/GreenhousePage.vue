@@ -80,12 +80,27 @@ function fmtTime(t) {
   return d.toLocaleString("zh-CN");
 }
 
+/** 强制重新探测上游（跳过 60 秒缓存）。 */
+async function reprobe() {
+  loading.value = true;
+  try {
+    status.value = await props.api("/greenhouse-status?force=1");
+    if (status.value.live) await load();
+  } catch (e) {
+    err.value = e?.message || String(e);
+  } finally {
+    loading.value = false;
+  }
+}
+
 async function load() {
   loading.value = true;
   err.value = "";
   try {
     status.value = await props.api("/greenhouse-status");
-    if (!status.value.configured) {
+    // 用 live 而不是 configured：configured 只说明"填了环境变量"，
+    // 不代表接口真能访问。用 configured 判断会把"配错了"显示成"有数据"。
+    if (!status.value.live) {
       list.value = [];
       return;
     }
@@ -197,14 +212,28 @@ onMounted(load);
 
 <template>
   <div class="gh-page">
-    <!-- 未接入：如实说缺什么，不显示任何数值 -->
-    <div v-if="status && !status.configured" class="gh-empty">
+    <!-- 未接入 / 已配置但连不上：两种都要如实说，且都不显示任何数值 -->
+    <div v-if="status && !status.live" class="gh-empty">
       <WifiOff :size="34" />
-      <h3>温室数据尚未接通</h3>
+      <h3>{{ status.state === "unreachable" ? "温室数据已配置，但连不上" : "温室数据尚未接通" }}</h3>
       <p>{{ status.note }}</p>
-      <div class="gh-empty-hint">
+      <div v-if="status.state === 'unreachable'" class="gh-probe">
+        <div class="gh-probe-row">
+          <span>探测结果</span><b>{{ status.probe?.detail || "—" }}</b>
+        </div>
+        <div class="gh-probe-row">
+          <span>探测时间</span><b>{{ status.probe?.checked_at ? fmtFull(status.probe.checked_at) : "—" }}</b>
+        </div>
+        <div class="gh-probe-hint">
+          这说明上游地址或令牌有问题，不是"设备没数据"。请检查配置或联系温室平台。
+        </div>
+      </div>
+      <div v-else class="gh-empty-hint">
         这里不会显示任何示例数值。真实数据要等温室平台提供带授权的只读接口后才会出现。
       </div>
+      <button v-if="status.configured" class="gh-btn" @click="reprobe">
+        <RefreshCw :size="13" />重新探测
+      </button>
       <a :href="platformUrl" target="_blank" rel="noopener noreferrer" class="gh-link">
         直接去温室管理平台 <ExternalLink :size="14" />
       </a>
@@ -524,6 +553,10 @@ onMounted(load);
 .gh-empty p { margin: 0; font-size: 13px; line-height: 1.7; max-width: 460px; }
 .gh-empty.bad { color: #b4442c; }
 .gh-empty.small { padding: 24px 16px; }
+.gh-probe { width: 100%; max-width: 460px; background: #fffaf0; border: 1px dashed #e8d5a8; border-radius: 9px; padding: 12px 14px; text-align: left; }
+.gh-probe-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: #8a6a1e; padding: 3px 0; }
+.gh-probe-row b { font-weight: 500; text-align: right; word-break: break-all; }
+.gh-probe-hint { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e8d5a8; font-size: 11.5px; color: #a08a5e; line-height: 1.7; }
 .gh-empty-hint { font-size: 12px; color: #9aa79a; max-width: 420px; line-height: 1.7; background: #fafcfa; padding: 9px 12px; border-radius: 8px; }
 .gh-loading { padding: 40px; text-align: center; color: #9aa79a; font-size: 13px; }
 .gh-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 14px; border: 1px solid #dde5dd; background: #fff; border-radius: 7px; font-size: 12.5px; color: #3c4a3c; cursor: pointer; }
