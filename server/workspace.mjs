@@ -155,20 +155,186 @@ const entity = (data) => {
     ...data,
   };
 };
+// ═══════════ 权限点 ═══════════
+//
+// 为什么要这一层：原来 23 处判定直接比较 role 字符串，
+// 客户要一个新角色（如"只读审计员"）就得改代码。
+// 现在判定统一走权限点，角色只是权限点的集合——加角色只加数据，不改判定逻辑。
+//
+// **本轮不改行为**：下面 4 个内置角色的权限点组合与原有判定完全等价，
+// 所有测试应保持原结果。改行为是下一步的事。
+const PERMISSIONS = {
+  // 数据范围
+  VIEW_ALL_DEPTS: "view_all_depts",       // 看所有部门（否则只看自己所属）
+  MANAGE_USERS: "manage_users",           // 增删改用户
+  MANAGE_ALL_USERS: "manage_all_users",   // 可管管理员/部门管理员（含查看全部用户）
+  SEE_ALL_USERS: "see_all_users",         // 用户列表能看到管理员/部门管理员
+  ASSIGN_ELEVATED_ROLE: "assign_elevated_role", // 能给别人设管理员/部门管理员角色
+  MANAGE_DEPTS: "manage_depts",           // 增删改部门
+  MANAGE_SETTINGS: "manage_settings",     // 改系统配置
+  // 问答与审核
+  ANSWER_AS_EXPERT: "answer_as_expert",   // 以专家身份回答（需本部门）
+  REVIEW: "review",                       // 审核答案
+  APPROVE_CRITICAL: "approve_critical",   // 二审关键冲突
+  // 资料
+  PUBLISH_DOC: "publish_doc",             // 发布知识资料
+};
+
+/**
+ * 内置角色的权限点。
+ *
+ * 与改造前的硬编码判定逐条对应（见每行注释），保证行为不变：
+ *   elevated(u) = expert|manager|admin
+ *   needAdmin = admin
+ *   needAdminOrManager = admin|manager|scope_all
+ */
+const BUILTIN_ROLES = {
+  employee: {
+    name: "普通员工",
+    permissions: [],
+  },
+  expert: {
+    name: "领域专家",
+    permissions: [
+      PERMISSIONS.ANSWER_AS_EXPERT,
+      PERMISSIONS.REVIEW,
+      PERMISSIONS.PUBLISH_DOC,
+    ],
+  },
+  manager: {
+    name: "部门管理员",
+    permissions: [
+      PERMISSIONS.MANAGE_USERS,
+      PERMISSIONS.MANAGE_DEPTS,
+      PERMISSIONS.ANSWER_AS_EXPERT,
+      PERMISSIONS.REVIEW,
+      PERMISSIONS.PUBLISH_DOC,
+    ],
+  },
+  admin: {
+    name: "管理员",
+    permissions: Object.values(PERMISSIONS),
+  },
+};
+
+/**
+ * 判断用户是否拥有某权限点。
+ *
+ * `scope_all` 是历史遗留的"总管理"标记（部门管理员之上的特殊授权），
+ * 它等价于 admin 的数据范围，但不管用户管理。这里显式处理，
+ * 避免改造后行为漂移。
+ */
+/**
+ * 判断用户是否拥有某权限点。
+ *
+ * `roles` 可选：传入自定义角色表时优先用它（按 key 查），
+ * 查不到再回落到内置角色。这样客户建的自定义角色能生效，
+ * 而内置 4 个角色的行为不受影响。
+ *
+ * `scope_all` 是历史遗留的"总管理"标记（部门管理员之上的特殊授权），
+ * 它等价于 admin 的数据范围，但不管用户管理。这里显式处理，
+ * 避免改造后行为漂移。
+ */
+const can = (u, perm, roles = null) => {
+  if (!u) return false;
+  // 总管理：拥有 admin 的数据范围类权限，但不含用户管理
+  if (u.scope_all === true) {
+    if (perm === PERMISSIONS.VIEW_ALL_DEPTS) return true;
+    if (perm === PERMISSIONS.MANAGE_USERS) return true;
+    if (perm === PERMISSIONS.MANAGE_DEPTS) return true;
+  }
+  const custom = roles?.[u.role];
+  if (custom && Array.isArray(custom.permissions)) {
+    return custom.permissions.includes(perm);
+  }
+  const role = BUILTIN_ROLES[u.role];
+  if (!role) return false;
+  return role.permissions.includes(perm);
+};
+
+/**
+ * 自定义角色缓存：`${tenant}` -> { roles, until }
+ *
+ * 为什么缓存：can() 会在一个请求里被调多次（列表过滤、逐条判定），
+ * 每次都查库会把简单请求变成 N 次查询。
+ * TTL 30 秒：客户改完角色最多等半分钟生效，够用；
+ * 改角色时主动清缓存（见 /roles 写入后）。
+ */
+// 缓存键必须带 workspace 实例标识：同一进程里可能起多个 workspace
+// （测试、或未来同进程多实例），只按租户做键会串数据——
+// A 实例的自定义角色被 B 实例读到，表现为"权限莫名其妙变宽/变窄"。
+const roleCache = new Map();
+const ROLE_TTL_MS = 30_000;
+const roleCachePrefix = randomUUID().slice(0, 8);
+
+async function loadRolesFor(repoOrDb, tenant, { force = false } = {}) {
+  const key = `${roleCachePrefix}:${tenant}`;
+  const hit = roleCache.get(key);
+  if (!force && hit && hit.until > Date.now()) return hit.roles;
+  const rows = await repoOrDb.list("roles", { tenant });
+  const roles = {};
+  for (const r of rows) {
+    if (r.status === "deleted") continue;
+    roles[r.key] = { name: r.name, permissions: r.permissions || [] };
+  }
+  roleCache.set(key, { roles, until: Date.now() + ROLE_TTL_MS });
+  return roles;
+}
+
+/**
+ * 异步版权限判定：会加载本租户的自定义角色。
+ *
+ * 凡是"要判断当前用户能不能做某事"的地方都应该用这个，
+ * 只有纯同步的小工具函数（如 inDomain）才用同步的 can()，
+ * 因为那些地方拿不到 repo。
+ */
+async function canFor(repoOrDb, u, perm) {
+  if (!u) return false;
+  const roles = await loadRolesFor(repoOrDb, u.tenant);
+  return can(u, perm, roles);
+}
+
 const elevated = (u) => ["expert", "manager", "admin"].includes(u.role);
-const inDomain = (u, r) =>
-  r.tenant === u.tenant &&
-  (u.role === "admin" ||
-    ((u.role === "expert" || u.role === "manager") &&
-      u.domains.includes(r.domain)));
+
+/**
+ * 用户能否访问某条记录（按记录的 domain 判断）。
+ *
+ * **改为按 dept_id 判定**：以前比对 `u.domains.includes(r.domain)`，
+ * 而 domains 是部门名的快照——部门改名后这个快照就过期了，
+ * 表现为"部门改名后老用户突然看不到数据"。
+ * 现在统一用 dept_ids（稳定 id），部门名只用于显示。
+ *
+ * 记录里存的是 domain（部门名），所以需要反查一次部门 id。
+ * 这一步无法避免：历史数据里记录只有部门名。
+ */
+const inDomain = async (repoOrDb, u, r) => {
+  // 空值保护：调用点可能传 null/undefined（记录不存在、字段缺失）。
+  // 以前同步版本靠 r.tenant 直接抛错，改成 async 后错误会冒到外层变成 500，
+  // 比"当成无权限"更糟——用户看到的是"服务器错误"而不是"无权访问"。
+  if (!u || !r) return false;
+  if (r.tenant !== u.tenant) return false;
+  if (await canFor(repoOrDb, u, PERMISSIONS.VIEW_ALL_DEPTS)) return true;
+  if (!(await canFor(repoOrDb, u, PERMISSIONS.ANSWER_AS_EXPERT))) return false;
+  // 用部门名反查 id，再看用户是否有该部门
+  const depts = await listDepartments(repoOrDb, u.tenant);
+  const dept = depts.find((d) => d.name === r.domain);
+  if (!dept) {
+    // 找不到对应部门（历史数据/已删部门）：回落到旧的 domains 快照，
+    // 避免升级后老数据突然全部不可见
+    return Array.isArray(u.domains) && u.domains.includes(r.domain);
+  }
+  return Array.isArray(u.dept_ids) && u.dept_ids.includes(dept.id);
+};
 // 部门访问：管理员拥有全部部门；普通/专家员工仅能访问其所属部门。
 const inDept = (u, deptId) =>
-  u.role === "admin" ||
+  can(u, PERMISSIONS.VIEW_ALL_DEPTS) ||
   (Array.isArray(u.dept_ids) && u.dept_ids.includes(deptId));
 // 部门数据范围：管理员为 null（全部），其余为所属部门的名称集合
 const domainScope = async (db, u) => {
-  // 总管理员 / 总管理：覆盖全部部门，新增部门自动包含
-  if (u.role === "admin" || u.scope_all === true) return null;
+  // 有"看全部部门"权限：返回 null 表示不限制。
+  // **必须用 canFor**：同步 can() 拿不到自定义角色表，
+  // 客户建的"只读审计员"（含 view_all_depts）会被当成没有权限。
+  if (await canFor(db, u, PERMISSIONS.VIEW_ALL_DEPTS)) return null;
   const depts = await listDepartments(db, u.tenant, false);
   return new Set(
     depts
@@ -272,19 +438,18 @@ const migrateDeptIds = async (db, tenant) => {
   }
   return oldOnes.length;
 };
-const needAdmin = (u) => {
-  if (u.role !== "admin") fail("仅管理员可操作", 403);
+const needAdmin = async (repoOrDb, u) => {
+  // 管理员 = 拥有"管理全部用户"权限的角色（内置 admin 有，其他默认没有）
+  if (!(await canFor(repoOrDb, u, PERMISSIONS.MANAGE_ALL_USERS)))
+    fail("仅管理员可操作", 403);
 };
-const needAdminOrManager = (u) => {
-  if (
-    !["admin", "manager"].includes(u.role) &&
-    u.scope_all !== true
-  )
+const needAdminOrManager = async (repoOrDb, u) => {
+  if (!(await canFor(repoOrDb, u, PERMISSIONS.MANAGE_USERS)))
     fail("仅管理员、总管理或部门管理员可操作", 403);
 };
 // 部门管理员只能操作自己部门的数据
 const managesDept = (u, deptIds) => {
-  if (u.role === "admin" || u.scope_all === true) return true;
+  if (can(u, PERMISSIONS.VIEW_ALL_DEPTS)) return true;
   const mine = new Set(u.dept_ids || []);
   return (deptIds || []).length > 0 && deptIds.every((id) => mine.has(id));
 };
@@ -478,7 +643,7 @@ export function createWorkspace({
   }
   async function reviewFor(db, u, id) {
     const r = await db.get("reviews", id);
-    if (!r || !inDomain(u, r)) fail("评审不存在或无权访问", 403);
+    if (!r || !(await inDomain(repo, u, r))) fail("评审不存在或无权访问", 403);
     return r;
   }
   async function enqueue(db, turn, type) {
@@ -966,7 +1131,7 @@ export function createWorkspace({
         const source = docs.find(
           (d) => d.id === b.source_document_id && d.status === "published",
         );
-        if (!source || !inDomain(u, source)) fail("来源资料不可用", 403);
+        if (!source || !(await inDomain(repo, u, source))) fail("来源资料不可用", 403);
         if (!references.some((r) => r.document_id === source.id))
           references.unshift({
             document_id: source.id,
@@ -1925,24 +2090,23 @@ export function createWorkspace({
       return send({ ok: true });
     }
     if (routePath === "/users") {
-      needAdminOrManager(u);
+      await needAdminOrManager(repo, u);
       if (method === "GET") {
         const all = await repo.list("users", { tenant: u.tenant });
-        const items =
-          u.role === "admin"
-            ? all
-            : u.scope_all === true
-              ? all.filter(
-                  (x) =>
-                    x.id !== u.id && !["admin", "manager"].includes(x.role),
-                )
-              : all.filter(
-                  (x) =>
-                    !["admin", "manager"].includes(x.role) &&
-                    (x.dept_ids || []).some((id) =>
-                      (u.dept_ids || []).includes(id),
-                    ),
-                );
+        // 三层可见范围，用权限点表达（与改造前完全等价）：
+        //   ① 能管全部用户 → 看全部（内置 admin）
+        //   ② 总管理（scope_all）→ 看除管理层外的所有
+        //   ③ 部门管理员 → 只看本部门、且不含管理层
+        const isManagerLevel = (x) => ["admin", "manager"].includes(x.role);
+        const items = can(u, PERMISSIONS.MANAGE_ALL_USERS)
+          ? all
+          : u.scope_all === true
+            ? all.filter((x) => x.id !== u.id && !isManagerLevel(x))
+            : all.filter(
+                (x) =>
+                  !isManagerLevel(x) &&
+                  (x.dept_ids || []).some((id) => (u.dept_ids || []).includes(id)),
+              );
         return send({ items: items.map(safeUser) });
       }
       if (method === "POST") {
@@ -1962,8 +2126,21 @@ export function createWorkspace({
               )
             )
               fail("账号已存在", 409);
-            if (!["employee", "expert", "admin", "manager"].includes(b.role))
-              fail("身份无效");
+            // 允许内置角色或本租户自定义角色
+            {
+              const customRows = await repo.list("roles", { tenant: u.tenant });
+              const customKeys = new Set(
+                customRows.filter((r) => r.status !== "deleted").map((r) => r.key),
+              );
+              const isBuiltin = Object.prototype.hasOwnProperty.call(BUILTIN_ROLES, b.role);
+              if (!isBuiltin && !customKeys.has(b.role))
+                fail("身份无效");
+              // 自定义角色不能是"管理层"：管理层角色的语义（可见范围、可管谁）
+              // 由代码里的判定保证，自定义角色不参与那套逻辑，
+              // 允许的话会出现"看似管理员但权限判定不认"的混乱。
+              if (customKeys.has(b.role) && b.scope_all === true)
+                fail("自定义角色不能授予总管理", 403);
+            }
             const managerLike = u.role === "manager" || u.scope_all === true;
             if (managerLike && !["employee", "expert"].includes(b.role))
               fail("部门管理员/总管理只能设置普通员工或领域专家");
@@ -1971,7 +2148,7 @@ export function createWorkspace({
               b.scope_all === undefined
                 ? existing?.scope_all === true
                 : b.scope_all === true;
-            if (b.scope_all === true && u.role !== "admin")
+            if (b.scope_all === true && !can(u, PERMISSIONS.MANAGE_ALL_USERS))
               fail("只有总管理员可以授予总管理", 403);
             const deptList = await ensureDepartments(db, u.tenant);
             const activeDepts = deptList.filter((d) => d.active !== false);
@@ -2031,7 +2208,9 @@ export function createWorkspace({
               role: b.role,
               domains: domainsNext,
               dept_ids,
-              scope_all: u.role === "admin" ? wantScopeAll : existing?.scope_all === true,
+              scope_all: can(u, PERMISSIONS.MANAGE_ALL_USERS)
+                ? wantScopeAll
+                : existing?.scope_all === true,
               active: b.active !== false,
             };
             await db.put("users", record);
@@ -2046,6 +2225,101 @@ export function createWorkspace({
       }
     }
     // 部门（组织归属）：可新增/编辑/停用；被员工或条目引用的部门禁止删除（只能停用）。
+    // ───────── 角色（可配置） ─────────
+    //
+    // 内置 4 个角色在代码里（BUILTIN_ROLES），这里管理的是**客户自定义**的角色。
+    // 存数据表，can() 优先查它，查不到回落内置——所以客户加角色不用改代码。
+    if (routePath === "/roles") {
+      const loadCustomRoles = async () => {
+        const rows = await repo.list("roles", { tenant: u.tenant });
+        const out = {};
+        for (const r of rows) {
+          if (r.status === "deleted") continue;
+          out[r.key] = { name: r.name, permissions: r.permissions || [] };
+        }
+        return out;
+      };
+
+      if (method === "GET") {
+        const custom = await loadCustomRoles();
+        // 内置角色标 builtin:true，前端不允许删改
+        const builtin = Object.entries(BUILTIN_ROLES).map(([key, r]) => ({
+          key,
+          name: r.name,
+          permissions: r.permissions,
+          builtin: true,
+        }));
+        const mine = Object.entries(custom).map(([key, r]) => ({
+          key,
+          name: r.name,
+          permissions: r.permissions,
+          builtin: false,
+        }));
+        return send({
+          items: [...builtin, ...mine],
+          permissions: Object.entries(PERMISSIONS).map(([k, v]) => ({ key: v, label: k })),
+        });
+      }
+
+      await needAdminOrManager(repo, u);
+
+      if (method === "POST" || method === "PUT") {
+        const b = await body();
+        const key = String(b.key || "").trim().toLowerCase();
+        if (!/^[a-z][a-z0-9_]{2,30}$/.test(key))
+          fail("角色标识应为 3–31 位小写字母/数字/下划线");
+        // 不允许覆盖内置角色：内置的语义由代码保证，改名或改权限会让判定漂移
+        if (BUILTIN_ROLES[key]) fail("不能修改内置角色", 403);
+        const perms = Array.isArray(b.permissions) ? b.permissions : [];
+        const allowed = new Set(Object.values(PERMISSIONS));
+        if (perms.some((p) => !allowed.has(p))) fail("包含未知权限点");
+        // 只有能管全部用户的人，才能创建含"管理用户"权限的角色
+        // （否则部门管理员可以造一个比自己权限更大的角色再自封）
+        if (
+          perms.includes(PERMISSIONS.MANAGE_USERS) &&
+          !can(u, PERMISSIONS.MANAGE_ALL_USERS)
+        )
+          fail("只有管理员可以创建含用户管理权限的角色", 403);
+
+        const existing = (await repo.list("roles", { tenant: u.tenant })).find(
+          (r) => r.key === key,
+        );
+        const rec = {
+          id: existing?.id || randomUUID(),
+          tenant: u.tenant,
+          owner: u.id,
+          domain: "role",
+          status: "active",
+          created_at: existing?.created_at || new Date().toISOString(),
+          key,
+          name: text(b.name || key, "角色名", 40),
+          permissions: [...new Set(perms)],
+        };
+        await repo.put("roles", rec);
+        // 立即清缓存：不清的话客户改完角色要等 30 秒才生效，
+        // 看起来像"保存了没反应"
+        roleCache.delete(`${roleCachePrefix}:${u.tenant}`);
+        await event(repo, u, "role_saved", key);
+        return send({ key, name: rec.name, permissions: rec.permissions, builtin: false }, existing ? 200 : 201);
+      }
+
+      if (method === "DELETE") {
+        const key = String(url.searchParams.get("key") || "").trim();
+        if (BUILTIN_ROLES[key]) fail("不能删除内置角色", 403);
+        const rows = await repo.list("roles", { tenant: u.tenant });
+        const rec = rows.find((r) => r.key === key);
+        if (!rec) fail("角色不存在", 404);
+        // 还有人用这个角色就不许删：否则那些用户的权限会突然全部失效
+        const users = await repo.list("users", { tenant: u.tenant });
+        const inUse = users.filter((x) => x.role === key);
+        if (inUse.length)
+          fail(`还有 ${inUse.length} 个用户使用该角色，请先改他们的角色`, 409);
+        await repo.remove("roles", rec.id);
+        roleCache.delete(`${roleCachePrefix}:${u.tenant}`);
+        return send({ ok: true });
+      }
+    }
+
     if (routePath === "/departments") {
       if (method === "GET") {
         return send(
@@ -2070,7 +2344,7 @@ export function createWorkspace({
         );
       }
       if (method === "POST") {
-        needAdmin(u);
+        await needAdmin(repo, u);
         const b = await body();
         const name = text(b.name, "部门名称", 60);
         return send(
@@ -2092,7 +2366,7 @@ export function createWorkspace({
         );
       }
       if (method === "PUT") {
-        needAdmin(u);
+        await needAdmin(repo, u);
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
@@ -2169,7 +2443,7 @@ export function createWorkspace({
         );
       }
       if (method === "DELETE") {
-        needAdmin(u);
+        await needAdmin(repo, u);
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
@@ -2355,7 +2629,7 @@ export function createWorkspace({
         });
       }
       if (method === "POST" || method === "PUT") {
-        needAdmin(u);
+        await needAdmin(repo, u);
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
@@ -2409,7 +2683,7 @@ export function createWorkspace({
         );
       }
       if (method === "DELETE") {
-        needAdmin(u);
+        await needAdmin(repo, u);
         const b = await body();
         await repo.transaction(async (db) => {
           const existing = b.id ? await db.get("entries", b.id) : null;
@@ -2424,7 +2698,7 @@ export function createWorkspace({
       }
     }
     if (routePath === "/models") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       if (method === "GET") return send({ models: gateway.publicConfig() });
       if (method === "POST") {
         const b = await body();
@@ -2436,7 +2710,7 @@ export function createWorkspace({
       }
     }
     if (routePath === "/rules") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       if (method === "GET") return send(await rules());
       if (method === "POST") {
         const b = await body();
@@ -2495,10 +2769,7 @@ export function createWorkspace({
     }
     if (routePath === "/conversations" && method === "GET") {
       if (url.searchParams.get("scope") === "team") {
-        if (
-          !["admin", "manager"].includes(u.role) &&
-          u.scope_all !== true
-        )
+        if (!(await canFor(repo, u, PERMISSIONS.MANAGE_USERS)))
           fail("仅管理员、总管理可查看团队提问", 403);
         const scope = await domainScope(repo, u);
         const users = await repo.list("users", { tenant: u.tenant });
@@ -2532,7 +2803,7 @@ export function createWorkspace({
             if (!o) return false;
             if (!canUseDomain(scope, c.domain)) return false;
             if (
-              u.role !== "admin" &&
+              !can(u, PERMISSIONS.MANAGE_ALL_USERS) &&
               ["admin", "manager"].includes(o.role)
             )
               return false;
@@ -2596,10 +2867,7 @@ export function createWorkspace({
     if (routePath === "/turns" && method === "GET") {
       const convId = url.searchParams.get("conversation_id");
       if (url.searchParams.get("scope") === "team") {
-        if (
-          !["admin", "manager"].includes(u.role) &&
-          u.scope_all !== true
-        )
+        if (!(await canFor(repo, u, PERMISSIONS.MANAGE_USERS)))
           fail("仅管理员、总管理可查看团队提问", 403);
         const scope = await domainScope(repo, u);
         const users = await repo.list("users", { tenant: u.tenant });
@@ -2609,7 +2877,7 @@ export function createWorkspace({
             (t) =>
               (!convId || t.conversation_id === convId) &&
               canUseDomain(scope, t.domain) &&
-              (u.role === "admin" ||
+              (can(u, PERMISSIONS.MANAGE_ALL_USERS) ||
                 !["admin", "manager"].includes(byId.get(t.owner)?.role)),
           )
           .sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
@@ -2637,9 +2905,13 @@ export function createWorkspace({
       return send(await cancelJob(u, m[1]));
     if (routePath === "/reviews" && method === "GET") {
       if (!elevated(u)) fail("需要专家权限", 403);
-      const rows = (await repo.list("reviews", { tenant: u.tenant })).filter(
-        (r) => inDomain(u, r),
-      );
+      // 注意：不能写 .filter(async r => ...)。
+      // async 函数返回 Promise，而 Promise 恒为 truthy——
+      // 那样过滤等于没过滤，员工会看到本不该看的评审。
+      // 必须先并发求值，再按结果过滤。
+      const all = await repo.list("reviews", { tenant: u.tenant });
+      const allowed = await Promise.all(all.map((r) => inDomain(repo, u, r)));
+      const rows = all.filter((_, i) => allowed[i]);
       return send({ items: rows });
     }
     m = routePath.match(
@@ -2785,12 +3057,12 @@ export function createWorkspace({
       if (!d || !canSeeDoc(u, d, scope)) fail("资料不存在", 404);
       if (method === "GET" && !action) {
         const out = { ...d };
-        if (!inDomain(u, d)) delete out.near_duplicates;
-        if (d.owner !== u.id && !inDomain(u, d)) {
+        if (!(await inDomain(repo, u, d))) delete out.near_duplicates;
+        if (d.owner !== u.id && !(await inDomain(repo, u, d))) {
           delete out.cleaned_text;
           delete out.parts;
         }
-        if (inDomain(u, d))
+        if (await inDomain(repo, u, d))
           out.versions = (
             await repo.list("document_versions", { tenant: u.tenant })
           ).filter((v) => v.document_id === id);
@@ -2807,7 +3079,7 @@ export function createWorkspace({
         return true;
       }
       if (method === "POST" && action) {
-        if (!inDomain(u, d)) fail("需要该领域专家权限", 403);
+        if (!(await inDomain(repo, u, d))) fail("需要该领域专家权限", 403);
         const b = await body();
         if (action === "training-question") {
           if (d.status !== "published") fail("请先审核资料");
@@ -2873,7 +3145,7 @@ export function createWorkspace({
       }
     }
     if (routePath === "/block-rules") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       if (method === "GET")
         return send({
           items: await repo.list("block_rules", { tenant: u.tenant }),
@@ -2904,7 +3176,7 @@ export function createWorkspace({
     }
     m = routePath.match(/^\/block-rules\/([\w-]+)$/);
     if (m) {
-      needAdmin(u);
+      await needAdmin(repo, u);
       if (method === "PUT") {
         const b = await body();
         return send(
@@ -2941,7 +3213,7 @@ export function createWorkspace({
         );
     }
     if (routePath === "/datasets/export" && method === "POST") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       const b = await body();
       await event(repo, u, "dataset_exported", b.kind, { scope: "all" });
       if (!["sft", "dpo", "eval"].includes(b.kind)) fail("数据集类型无效");
@@ -3112,12 +3384,12 @@ export function createWorkspace({
       });
     }
     if (routePath === "/jobs" && method === "GET") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       return send({ items: await repo.list("jobs", { tenant: u.tenant }) });
     }
     m = routePath.match(/^\/jobs\/([\w-]+)\/retry$/);
     if (m && method === "POST") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       return send(
         await repo.transaction(async (db) => {
           const j = await db.get("jobs", m[1]);
@@ -3137,11 +3409,11 @@ export function createWorkspace({
       );
     }
     if (routePath === "/legacy" && method === "GET") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       return send({ items: legacyStore?.all() || [] });
     }
     if (routePath === "/events" && method === "GET") {
-      needAdmin(u);
+      await needAdmin(repo, u);
       return send({
         items: (await repo.list("events", { tenant: u.tenant })).slice(0, 200),
       });

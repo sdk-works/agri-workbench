@@ -6,6 +6,7 @@ import pg from "pg";
 // One indexed table per lifecycle. JSON bodies are versioned; credentials never enter exports.
 export const kinds = [
   "users",
+  "roles",
   "sessions",
   "conversations",
   "turns",

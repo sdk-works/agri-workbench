@@ -240,10 +240,14 @@ const accountDeptOptions = computed(() =>
     (d) => d.active !== false && !(account.value.dept_ids || []).includes(d.id)
   )
 );
-const assignableRoles = computed(() =>  admin.value
-    ? roleNames
-    : { employee: roleNames.employee, expert: roleNames.expert }
-);
+// 可分配的角色：
+//   管理员 → 全部（内置 + 自定义）
+//   部门管理员 → 只能设普通员工/领域专家（与后端约束一致）
+const assignableRoles = computed(() => {
+  const all = roleNames.value;
+  if (admin.value) return all;
+  return { employee: all.employee, expert: all.expert };
+});
 // 员工的问题领域跟随所属部门，不再手动选
 const myDepts = computed(() =>
   departments.value.filter(
@@ -269,12 +273,21 @@ const annotationStatus = computed(() => {
     return { class: "success", text: `已确认 v${a.revision}` };
   return { class: "amber", text: `草稿 v${a.revision}` };
 });
-const roleNames = {
+// 角色名：从 /roles 接口取（含客户自定义角色），内置 4 个作为兜底。
+// 为什么要有兜底：接口还没返回时（首屏），角色名不能是空白——
+// 那会让人以为账号没有角色。
+const BUILTIN_ROLE_NAMES = {
   employee: "普通员工",
   expert: "领域专家",
   manager: "部门管理员",
   admin: "管理员",
 };
+const customRoles = ref([]); // [{key,name,permissions,builtin}]
+const roleNames = computed(() => {
+  const out = { ...BUILTIN_ROLE_NAMES };
+  for (const r of customRoles.value) out[r.key] = r.name;
+  return out;
+});
 const statusNames = {
   queued: "待处理",
   running: "处理中",
@@ -1999,6 +2012,10 @@ watch(
 
 onMounted(async () => {
   loadGhStatus();
+  // 加载角色列表（含客户自定义角色）。失败不阻断：兜底用内置角色名。
+  call("/roles")
+    .then((r) => { if (r?.items) customRoles.value = r.items; })
+    .catch(() => {});
   // 探测测试环境标识。失败就当生产环境，静默忽略——不能让这个请求影响主流程。
   fetch("/preview-env.json", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
