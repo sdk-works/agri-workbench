@@ -274,6 +274,18 @@ function isDemoWriteAllowed(pathname) {
   if (/^\/api\/v2\/turns\/[\w-]+\/(feedback|adopt|stop)$/.test(pathname)) return true;
   // 新建会话（提问时会自动建，但显式新建也是正常演示动作）
   if (/^\/api\/v2\/conversations$/.test(pathname)) return true;
+  // 角色管理：演示需要能建/改/删自定义角色，否则"客户能自助加角色"这件事没法验。
+  //
+  // 为什么放开是安全的：角色相关的边界保护都在**后端业务层**，不依赖这道闸门——
+  //   ① 内置角色不可改不可删（BUILTIN_ROLES 校验）
+  //   ② 还有用户使用的角色不可删（409）
+  //   ③ 部门管理员不能创建含 manage_users 的角色（防自封提权）
+  //   ④ 未知权限点被拒
+  // 所以即使有人在演示环境乱建角色，也改不动内置语义、动不了已分配的用户。
+  //
+  // 仍然拦的是：用户管理、部门增删、资料发布、系统配置——那些会改变
+  // "谁能看到什么"的实质权限，不该在演示环境开放。
+  if (/^\/api\/v2\/roles(\?.*)?$/.test(pathname)) return true;
   return false;
 }
 

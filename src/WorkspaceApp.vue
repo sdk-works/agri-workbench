@@ -94,6 +94,16 @@ const annotation = ref(null),
   annotationForm = ref({}),
   annotationEvidence = ref(""),
   suggested = ref(null);
+// ── 角色管理（组织与权限页内） ──
+// 角色数据来自 /roles：内置 4 个（builtin:true，不可改删）+ 客户自定义。
+// 权限点清单也从同一接口取，避免前端硬编码权限名——两边不一致会导致
+// "界面上能勾但后端不认"。
+const roles = ref([]);
+const permCatalog = ref([]); // [{key,label}]
+const roleEditing = ref(null); // {key,name,permissions,builtin} 或 null
+const roleErr = ref("");
+const roleMsg = ref("");
+
 const users = ref([]),
   account = ref({
     username: "",
@@ -498,6 +508,112 @@ async function authenticate() {
     loadGhStatus();
   });
 }
+// ── 角色管理逻辑 ──
+/**
+ * 权限点的中文名。
+ *
+ * 为什么前端要有一份：接口返回的是机器码（view_all_depts），
+ * 直接显示给客户等于让人读代码。这份映射只负责"说人话"，
+ * 不参与任何判定——判定永远在后端。
+ * 缺项时回落到原始代码，而不是显示空白（空白会让人以为权限丢了）。
+ */
+const PERM_LABELS = {
+  view_all_depts: "查看全部部门",
+  manage_users: "管理用户",
+  manage_all_users: "管理管理员账号",
+  see_all_users: "可见管理员列表",
+  assign_elevated_role: "授予管理层角色",
+  manage_depts: "管理部门",
+  manage_settings: "修改系统设置",
+  answer_as_expert: "以专家身份回答",
+  review: "审核答案",
+  approve_critical: "二审关键冲突",
+  publish_doc: "发布知识资料",
+};
+const permLabel = (key) => PERM_LABELS[key] || key;
+
+// 刷新当前登录用户：角色名/权限变了之后，页头显示要跟着变。
+async function refreshAccount() {
+  try {
+    const st = await call("/auth/status");
+    if (st.user) user.value = st.user;
+  } catch {
+    // 刷新失败不影响主流程：用户已经能看到角色列表，
+    // 页头显示旧名字比弹个错误更不打扰
+  }
+}
+
+async function loadRoles() {
+  try {
+    const r = await call("/roles");
+    roles.value = r.items || [];
+    permCatalog.value = r.permissions || [];
+  } catch (e) {
+    roleErr.value = e?.message || "角色加载失败";
+  }
+}
+
+function openNewRole() {
+  roleErr.value = "";
+  roleMsg.value = "";
+  roleEditing.value = { key: "", name: "", permissions: [], builtin: false };
+}
+
+function openEditRole(r) {
+  roleErr.value = "";
+  roleMsg.value = "";
+  roleEditing.value = { ...r, permissions: [...(r.permissions || [])] };
+}
+
+function togglePerm(key) {
+  const cur = roleEditing.value;
+  if (!cur) return;
+  const i = cur.permissions.indexOf(key);
+  if (i >= 0) cur.permissions.splice(i, 1);
+  else cur.permissions.push(key);
+}
+
+async function saveRole() {
+  const cur = roleEditing.value;
+  if (!cur) return;
+  roleErr.value = "";
+  roleMsg.value = "";
+  // 前端先做基本校验，但**不替代后端**——后端仍会再查一遍。
+  // 这里只是让用户少走一次往返。
+  if (!/^[a-z][a-z0-9_]{2,30}$/.test(cur.key || "")) {
+    roleErr.value = "角色标识应为 3–31 位小写字母/数字/下划线";
+    return;
+  }
+  try {
+    await call("/roles", {
+      key: cur.key,
+      name: cur.name || cur.key,
+      permissions: cur.permissions,
+    });
+    roleMsg.value = `已保存「${cur.name || cur.key}」`;
+    roleEditing.value = null;
+    await loadRoles();
+    // 角色名变了要同步刷新当前登录态显示
+    await refreshAccount();
+  } catch (e) {
+    roleErr.value = e?.message || "保存失败";
+  }
+}
+
+async function removeRole(r) {
+  roleErr.value = "";
+  roleMsg.value = "";
+  if (!confirm(`删除角色「${r.name}」？此操作不可撤销。`)) return;
+  try {
+    await call("/roles?key=" + encodeURIComponent(r.key), undefined, "DELETE");
+    roleMsg.value = `已删除「${r.name}」`;
+    await loadRoles();
+  } catch (e) {
+    // 后端会拦"还有用户在用"，把原因原样显示，别自己编
+    roleErr.value = e?.message || "删除失败";
+  }
+}
+
 async function loadDepartments() {
   departments.value = (await call("/departments")).items;
   // 管理员在部门停用/变动时回退到第一个；其他人由所属部门推导，不默认归属
@@ -695,7 +811,7 @@ async function refresh() {
     }
   }
   if (view === "users") {
-    const response = await call("/users");
+    const [response] = await Promise.all([call("/users"), loadRoles()]);
     if (current()) users.value = response.items;
   }
   if (view === "departments") {
@@ -3353,6 +3469,99 @@ onUnmounted(() => {
               <button class="primary" @click="openNewUser">＋ 新增员工</button>
             </header>
 
+            <!-- ── 角色管理 ──
+                 放在员工列表之前：角色是"先定义再分配"的东西，
+                 客户通常先想清楚要哪些角色，再给人分配。 -->
+            <section class="panel role-block">
+              <header class="role-head">
+                <div>
+                  <h2>角色与权限</h2>
+                  <p class="subtle">
+                    内置 4 个角色由系统保证语义，不可修改或删除。自定义角色可以自由组合权限点。
+                  </p>
+                </div>
+                <button class="ghost" @click="openNewRole">＋ 新建角色</button>
+              </header>
+
+              <p v-if="roleErr" class="role-alert bad">{{ roleErr }}</p>
+              <p v-if="roleMsg" class="role-alert ok">{{ roleMsg }}</p>
+
+              <div class="role-grid">
+                <article
+                  v-for="r in roles"
+                  :key="r.key"
+                  class="role-card"
+                  :class="{ builtin: r.builtin }"
+                >
+                  <header>
+                    <strong>{{ r.name }}</strong>
+                    <span class="chip" :class="r.builtin ? '' : 'amber'">
+                      {{ r.builtin ? "内置" : "自定义" }}
+                    </span>
+                  </header>
+                  <code class="role-key">{{ r.key }}</code>
+                  <p class="role-perms">
+                    <template v-if="!r.permissions.length">
+                      <span class="subtle">无附加权限（只能看自己部门）</span>
+                    </template>
+                    <template v-else>
+                      <span v-for="p in r.permissions" :key="p" class="perm-tag">
+                        {{ permLabel(p) }}
+                      </span>
+                    </template>
+                  </p>
+                  <footer v-if="!r.builtin">
+                    <button class="ghost sm" @click="openEditRole(r)">编辑</button>
+                    <button class="ghost sm danger" @click="removeRole(r)">删除</button>
+                  </footer>
+                  <footer v-else class="role-locked">内置角色不可改</footer>
+                </article>
+              </div>
+
+              <!-- 编辑面板：用行内展开而不是弹窗，避免多层遮罩 -->
+              <div v-if="roleEditing" class="role-editor">
+                <header>
+                  <strong>{{ roleEditing.key ? "编辑角色" : "新建角色" }}</strong>
+                  <button class="ghost sm" @click="roleEditing = null">收起</button>
+                </header>
+                <div class="role-form">
+                  <label>
+                    <span>角色标识（英文，创建后不可改）</span>
+                    <input
+                      v-model="roleEditing.key"
+                      :disabled="!!roles.find((x) => x.key === roleEditing.key)"
+                      placeholder="例如 auditor"
+                    />
+                  </label>
+                  <label>
+                    <span>显示名称</span>
+                    <input v-model="roleEditing.name" placeholder="例如 只读审计员" />
+                  </label>
+                </div>
+                <div class="role-perm-picker">
+                  <div class="role-perm-label">权限点</div>
+                  <label
+                    v-for="p in permCatalog"
+                    :key="p.key"
+                    class="perm-check"
+                    :class="{ on: roleEditing.permissions.includes(p.key) }"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="roleEditing.permissions.includes(p.key)"
+                      @change="togglePerm(p.key)"
+                    />
+                    <span>{{ permLabel(p.key) }}</span>
+                    <code>{{ p.key }}</code>
+                  </label>
+                </div>
+                <footer class="role-editor-foot">
+                  <button class="primary" @click="saveRole">保存</button>
+                  <button class="ghost" @click="roleEditing = null">取消</button>
+                </footer>
+              </div>
+            </section>
+
             <div class="org-layout">
               <aside class="panel org-side">
                 <button
@@ -5464,6 +5673,40 @@ a.text-button {
   .team-list { max-height: 46vh; }
   .team-thread { max-height: none; }
 }
+
+/* ── 角色管理 ───────────────────────── */
+.role-block { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.role-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.role-head h2 { margin: 0 0 4px; font-size: 15px; }
+.role-head .subtle { margin: 0; font-size: 12.5px; }
+.role-alert { margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+.role-alert.bad { background: #fff4f2; color: #a33; border: 1px solid #f3d3cc; }
+.role-alert.ok { background: #f2f9f1; color: #2d6b34; border: 1px solid #cfe6cc; }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.role-card { border: 1px solid #e4ebe1; border-radius: 10px; padding: 10px 12px; background: #fdfefd; display: flex; flex-direction: column; gap: 6px; }
+.role-card.builtin { background: #f7f9f6; }
+.role-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.role-card strong { font-size: 13.5px; color: #26382c; }
+.role-key { font-size: 11.5px; color: #7c8c80; background: #f1f5ef; padding: 1px 6px; border-radius: 4px; align-self: flex-start; }
+.role-perms { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.perm-tag { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; background: #eaf3e7; color: #3c6440; }
+.role-card footer { display: flex; gap: 6px; margin-top: 4px; }
+.role-locked { font-size: 11.5px; color: #9aa79d; }
+.ghost.sm { padding: 3px 9px; font-size: 12px; }
+.ghost.sm.danger { color: #a33; }
+.role-editor { border: 1px solid #d8e5d4; border-radius: 10px; padding: 12px; background: #fbfdfa; display: flex; flex-direction: column; gap: 12px; }
+.role-editor > header { display: flex; align-items: center; justify-content: space-between; }
+.role-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.role-form label { display: flex; flex-direction: column; gap: 4px; }
+.role-form label span { font-size: 12px; color: #5c6f61; }
+.role-form input { padding: 7px 10px; border: 1px solid #dbe5d7; border-radius: 8px; font-size: 13px; }
+.role-form input:disabled { background: #f2f5f0; color: #8b9a8e; }
+.role-perm-picker { display: flex; flex-direction: column; gap: 6px; }
+.role-perm-label { font-size: 12px; color: #5c6f61; }
+.perm-check { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #e4ebe1; border-radius: 8px; font-size: 13px; cursor: pointer; background: #fff; }
+.perm-check.on { border-color: #9dc794; background: #f3faf0; }
+.perm-check code { margin-left: auto; font-size: 11px; color: #9aa79d; }
+.role-editor-foot { display: flex; gap: 8px; }
 
 /* ── 组织与权限 ───────────────────────── */
 .org-page { display: flex; flex-direction: column; gap: 14px; }
