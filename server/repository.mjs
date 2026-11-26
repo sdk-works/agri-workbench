@@ -79,12 +79,27 @@ export async function openRepository({ filename, databaseUrl }) {
       return `wb_${k}`;
     };
     return {
-      async get(k, id) {
-        const rows = await query(
-          `SELECT body FROM ${table(k)} WHERE id=$1`,
-          [id],
-          client,
-        );
+      /**
+       * 按 id 取一条记录。
+       *
+       * **多租户下必须传 tenant**：只按 id 查会让 A 租户拿到 B 租户的记录
+       * （只要猜到/拿到 id）。传 tenant 后查询带上租户条件，跨租户返回 null。
+       *
+       * 为什么保留"不传 tenant"的能力：有些调用是内部的、id 来自可信上下文
+       * （如刚创建的记录）。但凡是 **id 来自请求参数** 的地方都必须传。
+       */
+      async get(k, id, tenant) {
+        const rows = tenant
+          ? await query(
+              `SELECT body FROM ${table(k)} WHERE id=$1 AND tenant=$2`,
+              [id, tenant],
+              client,
+            )
+          : await query(
+              `SELECT body FROM ${table(k)} WHERE id=$1`,
+              [id],
+              client,
+            );
         return rows[0] ? JSON.parse(rows[0].body) : null;
       },
       async list(k, filters = {}) {

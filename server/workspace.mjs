@@ -47,9 +47,17 @@ export const defaultDepartments = [
   { id: "dep-shop", name: "车间管理" },
   { id: "dep-manufacturing", name: "车间制造" },
 ];
-const domainToDeptId = (name) => {
+/**
+ * 领域名 → 部门 id。
+ *
+ * **必须带租户前缀**：部门 id 现在是 `${tenant}-${seedId}`。
+ * 只返回 seedId 会让"按领域推导部门"的老请求全部失败（部门无效 400）——
+ * 这是改多租户时容易漏的兼容点：id 变了，所有按 id 推导的地方都要跟着变。
+ */
+const domainToDeptId = (name, tenant) => {
   const m = defaultDepartments.find((d) => d.name === name);
-  return m ? m.id : null;
+  if (!m) return null;
+  return tenant ? `${tenant}-${m.id}` : m.id;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isLoopbackIp = (ip) =>
@@ -104,12 +112,49 @@ const safeUser = (u) => ({
   active: u.active,
   tenant: u.tenant,
 });
-const entity = (data) => ({
-  id: randomUUID(),
-  tenant: "park",
-  created_at: now(),
-  ...data,
-});
+/**
+ * 默认租户：单租户部署时用它，多租户部署时由请求头 `x-tenant` 指定。
+ *
+ * 为什么保留默认值：现有部署（含测试）都是单租户，强行要求每处都传租户
+ * 会把改动扩散到所有调用方。默认值集中在这一个常量里，要改只改这里。
+ */
+const DEFAULT_TENANT = process.env.WORKBENCH_TENANT || "park";
+
+/**
+ * 从请求解析租户。
+ *
+ * 优先 `x-tenant` 头（多租户场景由网关/前端带），否则用默认租户。
+ * **登录后的业务请求不应信任这个头**——真实租户来自会话里的用户记录，
+ * 见 tenantOfUser()。这个函数只用于"还没有用户"的场景（如首次 setup）。
+ */
+const tenantFromReq = (req) => {
+  const h = String(req?.headers?.["x-tenant"] || "").trim();
+  if (h && /^[a-z0-9][a-z0-9_-]{1,40}$/i.test(h)) return h;
+  return DEFAULT_TENANT;
+};
+
+/**
+ * 构造一条记录。
+ *
+ * **必须显式传 tenant**。以前这里写死 `"park"`，后果是：
+ * 任何忘记传 tenant 的调用点都会静默落到默认租户，多租户下就是跨租户串数据，
+ * 而且不会报错——是最难查的那类缺陷。
+ *
+ * 现在缺 tenant 直接抛错，把问题暴露在开发期而不是客户现场。
+ */
+const entity = (data) => {
+  const t = data?.tenant;
+  if (!t || typeof t !== "string") {
+    throw new Error(
+      `entity() 缺少 tenant：${data?.id || "(无 id)"}。多租户下每条记录都必须显式带租户，不允许默认值。`,
+    );
+  }
+  return {
+    id: randomUUID(),
+    created_at: now(),
+    ...data,
+  };
+};
 const elevated = (u) => ["expert", "manager", "admin"].includes(u.role);
 const inDomain = (u, r) =>
   r.tenant === u.tenant &&
@@ -124,7 +169,7 @@ const inDept = (u, deptId) =>
 const domainScope = async (db, u) => {
   // 总管理员 / 总管理：覆盖全部部门，新增部门自动包含
   if (u.role === "admin" || u.scope_all === true) return null;
-  const depts = await listDepartments(db, false);
+  const depts = await listDepartments(db, u.tenant, false);
   return new Set(
     depts
       .filter((d) => (u.dept_ids || []).includes(d.id))
@@ -142,39 +187,90 @@ const canSeeDoc = (u, d, scope) => {
   if (d.status === "published") return true;
   return elevated(u);
 };
-const listDepartments = async (db, includeInactive = true) => {
-  const all = await db.list("departments", { tenant: "park" });
+// 部门全部按租户隔离。**每个函数都必须收 tenant**，
+// 不再像以前那样写死 "park"——那会让 A 客户的部门出现在 B 客户的列表里。
+const listDepartments = async (db, tenant, includeInactive = true) => {
+  const all = await db.list("departments", { tenant });
   return includeInactive ? all : all.filter((d) => d.active !== false);
 };
-const getDept = async (db, id) => {
-  const all = await db.list("departments", { tenant: "park" });
+const getDept = async (db, tenant, id) => {
+  const all = await db.list("departments", { tenant });
   return all.find((d) => d.id === id) || null;
 };
 // 问题领域 = active 部门名（动态）。新增/启用部门即新增问题领域；停用即移出。
-const availableDomains = async (db) =>
-  (await listDepartments(db, false)).map((d) => d.name);
+const availableDomains = async (db, tenant) =>
+  (await listDepartments(db, tenant, false)).map((d) => d.name);
 // 首期部门种子：不存在则创建（幂等）。已有业务引用依赖稳定 ID，改名不改 id。
-const ensureDepartments = async (db) => {
-  const existing = await db.list("departments", { tenant: "park" });
+const ensureDepartments = async (db, tenant) => {
+  if (!tenant) throw new Error("ensureDepartments 缺少 tenant");
+  const existing = await db.list("departments", { tenant });
   const have = new Set(existing.map((d) => d.id));
   for (const d of defaultDepartments) {
-    if (have.has(d.id)) continue;
+    // **主键必须带租户前缀**。
+    // 以前 id 是固定的 "dep-planting"，两个租户都插同一个 id，
+    // put 的 ON CONFLICT(id) DO UPDATE 会把 A 的部门改写成 B 的——
+    // 表现为"A 的部门凭空消失"，而且不报错。
+    // 这是多租户最典型的陷阱：主键不能跨租户复用。
+    const id = `${tenant}-${d.id}`;
+    if (have.has(id)) continue;
     await db.put(
       "departments",
-      entity({ id: d.id, name: d.name, active: true, status: "active" }),
+      entity({ tenant, id, name: d.name, active: true, status: "active" }),
     );
   }
-  return db.list("departments", { tenant: "park" });
+  return db.list("departments", { tenant });
 };
 // 老用户迁移：无 dept_ids 时，把原知识领域映射成同名部门，保留既有访问能力。
 const migrateUserDepts = async (db, u) => {
   if (Array.isArray(u.dept_ids)) return u;
   const ids = (Array.isArray(u.domains) ? u.domains : [])
-    .map(domainToDeptId)
+    .map((n) => domainToDeptId(n, u.tenant))
     .filter(Boolean);
   const next = { ...u, dept_ids: ids };
   await db.put("users", next);
   return next;
+};
+
+/**
+ * 把旧的无前缀部门 id 迁移成带租户前缀的形式。
+ *
+ * 背景：多租户改造前，部门 id 是固定的 "dep-planting"；
+ * 改造后是 "${tenant}-dep-planting"。已有部署的库里还是旧 id，
+ * 不迁移的话：部门列表能显示（按 tenant 查得到），
+ * 但用户的 dept_ids 指向旧 id，权限判定全部失效——表现为"用户看不到任何部门数据"。
+ *
+ * 幂等：已经迁移过（id 已带前缀）就跳过。
+ */
+const migrateDeptIds = async (db, tenant) => {
+  const depts = await db.list("departments", { tenant });
+  const oldOnes = depts.filter((d) => !d.id.startsWith(`${tenant}-`));
+  if (!oldOnes.length) return 0;
+
+  // 1) 部门本身换 id（保留其余字段）
+  const idMap = new Map(); // 旧 id -> 新 id
+  for (const d of oldOnes) {
+    const newId = `${tenant}-${d.id}`;
+    idMap.set(d.id, newId);
+    await db.remove("departments", d.id);
+    await db.put("departments", { ...d, id: newId });
+  }
+
+  // 2) 引用了部门 id 的地方一起改：用户的 dept_ids、条目的 dept_id
+  const users = await db.list("users", { tenant });
+  for (const u of users) {
+    const ids = Array.isArray(u.dept_ids) ? u.dept_ids : [];
+    const mapped = ids.map((id) => idMap.get(id) || id);
+    if (mapped.some((id, i) => id !== ids[i])) {
+      await db.put("users", { ...u, dept_ids: mapped });
+    }
+  }
+  const entries = await db.list("entries", { tenant });
+  for (const e of entries) {
+    if (e.dept_id && idMap.has(e.dept_id)) {
+      await db.put("entries", { ...e, dept_id: idMap.get(e.dept_id) });
+    }
+  }
+  return oldOnes.length;
 };
 const needAdmin = (u) => {
   if (u.role !== "admin") fail("仅管理员可操作", 403);
@@ -319,7 +415,9 @@ export function createWorkspace({
     if (!token) return null;
     const session = await repo.get("sessions", digest(token));
     if (!session || session.expires_at < Date.now()) return null;
-    const u = await repo.get("users", session.owner);
+    // 按会话的租户查用户：只按 id 查的话，多租户下可能读到另一个租户的同 id 记录
+    // （id 是 uuid，碰撞概率低，但"不按租户过滤"本身就是漏洞模型）。
+    const u = await repo.get("users", session.owner, session.tenant);
     return u?.active ? u : null;
   }
   async function requireUser(req) {
@@ -485,7 +583,7 @@ export function createWorkspace({
     return repo.transaction(async (db) => {
       if (!/\.(txt|md|csv|jsonl|docx|pdf|xlsx)$/i.test(name))
         fail("支持 TXT、MD、CSV、JSONL、DOCX、PDF、XLSX");
-      if (!(await availableDomains(db)).includes(b.domain)) fail("请选择领域");
+      if (!(await availableDomains(db, u.tenant)).includes(b.domain)) fail("请选择领域");
       const scope = await domainScope(db, u);
       if (!canUseDomain(scope, b.domain))
         fail("只能上传到所属部门的领域", 403);
@@ -759,7 +857,7 @@ export function createWorkspace({
       )
         fail("会话不存在", 404);
       const domain = conv?.domain || b.domain;
-      if (!(await availableDomains(db)).includes(domain)) fail("请选择领域");
+      if (!(await availableDomains(db, u.tenant)).includes(domain)) fail("请选择领域");
       const scope = await domainScope(db, u);
       if (!canUseDomain(scope, domain))
         fail("无权在该部门提问", 403);
@@ -1692,6 +1790,12 @@ export function createWorkspace({
     };
     if (routePath === "/auth/status" && method === "GET") {
       const mu = await userFor(req);
+      // 迁移旧的无前缀部门 id。幂等，已迁移过时只是一次 list 查询。
+      // 放在 status 里是因为它是登录后第一个必然被调用的接口，
+      // 能保证用户看到任何数据之前迁移已经完成。
+      if (mu) {
+        await repo.transaction((db) => migrateDeptIds(db, mu.tenant));
+      }
       if (mu && !mu.dept_ids) {
         const migrated = await repo.transaction((db) =>
           migrateUserDepts(db, mu),
@@ -1699,7 +1803,9 @@ export function createWorkspace({
         mu.dept_ids = migrated.dept_ids;
       }
       return send({
-        setup_required: !(await repo.list("users")).length,
+        // 同理：某个租户有没有初始化过，只看该租户。
+        // 全局判断会让第二个客户的登录页永远显示"已初始化"、没有创建入口。
+        setup_required: !(await repo.list("users", { tenant: tenantFromReq(req) })).length,
         user: mu ? safeUser(mu) : null,
       });
     }
@@ -1707,17 +1813,24 @@ export function createWorkspace({
       const b = await body(),
         password = await makePassword(b.password);
       const user = await repo.transaction(async (db) => {
-        if ((await db.list("users")).length) fail("管理员已初始化", 409);
+        // 按租户判断：A 租户建过管理员，不影响 B 租户初始化。
+        // 以前这里查的是全表，多租户下第二个客户永远建不了管理员。
+        const tenant = tenantFromReq(req);
+        if ((await db.list("users", { tenant })).length)
+          fail("该租户管理员已初始化", 409);
         const username = text(b.username, "账号", 60).toLowerCase();
         if (!/^[a-z0-9_.-]{3,60}$/.test(username))
           fail("账号应为 3–60 位字母数字");
         const u = entity({
+          // 首个管理员属于哪个租户：由 x-tenant 头或 DEFAULT_TENANT 决定。
+          // 不能像以前那样隐式落到 "park"——多租户下这会建出归属错误的账号。
+          tenant,
           username,
           name: text(b.name || b.username, "显示名", 60),
           password,
           role: "admin",
-          domains: (await ensureDepartments(db)).map((d) => d.name),
-          dept_ids: (await ensureDepartments(db)).map((d) => d.id),
+          domains: (await ensureDepartments(db, tenant)).map((d) => d.name),
+          dept_ids: (await ensureDepartments(db, tenant)).map((d) => d.id),
           active: true,
         });
         await db.put("users", u);
@@ -1860,7 +1973,7 @@ export function createWorkspace({
                 : b.scope_all === true;
             if (b.scope_all === true && u.role !== "admin")
               fail("只有总管理员可以授予总管理", 403);
-            const deptList = await ensureDepartments(db);
+            const deptList = await ensureDepartments(db, u.tenant);
             const activeDepts = deptList.filter((d) => d.active !== false);
             const deptIdSet = new Set(activeDepts.map((d) => d.id));
             let dept_ids;
@@ -1870,7 +1983,7 @@ export function createWorkspace({
               dept_ids = [...new Set(b.dept_ids)];
             } else if (Array.isArray(b.domains)) {
               // 兼容老请求：未传部门时按原领域推导（迁移语义）。
-              dept_ids = [...new Set(b.domains.map(domainToDeptId).filter(Boolean))];
+              dept_ids = [...new Set(b.domains.map((n) => domainToDeptId(n, u.tenant)).filter(Boolean))];
               if (dept_ids.some((id) => !deptIdSet.has(id))) fail("部门无效");
             } else {
               dept_ids = [];
@@ -1937,7 +2050,7 @@ export function createWorkspace({
       if (method === "GET") {
         return send(
           await repo.transaction(async (db) => {
-            const depts = await ensureDepartments(db);
+            const depts = await ensureDepartments(db, u.tenant);
             const users = await db.list("users", { tenant: u.tenant });
             const entries = await db.list("entries", { tenant: "park" });
             return {
@@ -1962,7 +2075,7 @@ export function createWorkspace({
         const name = text(b.name, "部门名称", 60);
         return send(
           await repo.transaction(async (db) => {
-            const depts = await ensureDepartments(db);
+            const depts = await ensureDepartments(db, u.tenant);
             if (depts.some((d) => d.name === name)) fail("部门名称已存在", 409);
             const id =
               "dep-" +
@@ -1970,7 +2083,7 @@ export function createWorkspace({
                 Math.random().toString(36).slice(2, 4));
             await db.put(
               "departments",
-              entity({ id, name, active: true, status: "active" }),
+              entity({ tenant: u.tenant, id, name, active: true, status: "active" }),
             );
             await event(db, u, "department_created", id);
             return { id, name, active: true };
@@ -1983,11 +2096,11 @@ export function createWorkspace({
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
-            const dept = b.id ? await getDept(db, b.id) : null;
+            const dept = b.id ? await getDept(db, u.tenant, b.id) : null;
             if (!dept || dept.tenant !== u.tenant) fail("部门不存在", 404);
             const name =
               b.name !== undefined ? text(b.name, "部门名称", 60) : dept.name;
-            const dup = (await listDepartments(db)).find(
+            const dup = (await listDepartments(db, u.tenant)).find(
               (d) => d.name === name && d.id !== dept.id,
             );
             if (dup) fail("部门名称已存在", 409);
@@ -2060,7 +2173,7 @@ export function createWorkspace({
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
-            const dept = b.id ? await getDept(db, b.id) : null;
+            const dept = b.id ? await getDept(db, u.tenant, b.id) : null;
             if (!dept) fail("部门不存在", 404);
             const users = await db.list("users", { tenant: u.tenant });
             const entries = await db.list("entries", { tenant: "park" });
@@ -2246,7 +2359,7 @@ export function createWorkspace({
         const b = await body();
         return send(
           await repo.transaction(async (db) => {
-            const dept = b.dept_id ? await getDept(db, b.dept_id) : null;
+            const dept = b.dept_id ? await getDept(db, u.tenant, b.dept_id) : null;
             if (!dept) fail("部门不存在", 404);
             if (dept.active === false) fail("部门已停用", 403);
             if (!inDept(u, b.dept_id)) fail("无权在该部门维护条目", 403);
@@ -2301,7 +2414,7 @@ export function createWorkspace({
         await repo.transaction(async (db) => {
           const existing = b.id ? await db.get("entries", b.id) : null;
           if (!existing) fail("条目不存在", 404);
-          const d = await getDept(db, existing.dept_id);
+          const d = await getDept(db, u.tenant, existing.dept_id);
           if (d?.active === false) fail("部门已停用", 403);
           if (!inDept(u, existing.dept_id)) fail("无权删除该部门条目", 403);
           await db.remove("entries", existing.id);
@@ -2360,7 +2473,7 @@ export function createWorkspace({
     // 语音通话先开会话：没有轮次也能建空会话，通话中的图片与追问全部挂在这一个会话上
     if (routePath === "/conversations" && method === "POST") {
       const b = await body();
-      const domains = await availableDomains(repo);
+      const domains = await availableDomains(repo, u.tenant);
       const scope = await domainScope(repo, u);
       // 默认领域取“用户有权且系统启用”的第一个，避免用全局第一个导致 403
       const fallback = scope
