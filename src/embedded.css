@@ -1,0 +1,9 @@
+:host{display:block;min-width:0;color:#203b33;font-family:Inter,"Microsoft YaHei",sans-serif;font-size:14px;--green:#216b50;--dark:#153e34;--muted:#7c8c87;--border:#e7edeb;--lime:#c1e995}
+.wb-layout.wb-embedded{display:block;min-height:calc(100vh - 96px)}
+:host .wb-layout.wb-embedded .wb-main{margin-left:0;width:100%;min-width:0;max-width:none}
+:host .wb-layout.wb-embedded .wb-content{padding:12px 8px;max-width:1280px;margin:0 auto}
+@media(max-width:768px){:host .wb-layout.wb-embedded .wb-content{padding:8px 0}.wb-embedded h1{font-size:22px}}
+:host .wb-embedded .form-bottom{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+:host .wb-embedded .form-bottom>small{flex:1 0 100%;order:4;line-height:1.6}
+:host .wb-embedded .composer-tools{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 420px}
+:host .wb-embedded .form-bottom>button{flex:0 0 auto}

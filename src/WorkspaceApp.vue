@@ -36,10 +36,11 @@ import {
 import {readContext,workspaceLink} from "./workspace-links.mjs";
 import GreenhousePage from "./GreenhousePage.vue";
 import { call, download } from "./workspace-api";
+const props = defineProps({embedded: Boolean, initialPage: {type:String,default:"chat"}, onNavigate: Function});
 const user = ref(null),
   ready = ref(false),
   setup = ref(false),
-  page = ref("chat"),
+  page = ref(props.initialPage),
   busy = ref(false),
   error = ref(""),
   notice = ref("");
@@ -133,7 +134,8 @@ const departments = ref([]),
   entryForm = ref({});
 // 问题领域选项 = active 部门名（与后端 availableDomains 同步，新增部门自动出现）。
 const domainOptions = computed(() =>
-  departments.value.filter((d) => d.active !== false).map((d) => d.name)
+  departments.value.filter((d) => d.active !== false &&
+    (!props.embedded || user.value?.domains?.includes(d.name))).map((d) => d.name)
 );
 // 移动端侧边栏抽屉开关。
 const menuOpen = ref(false);
@@ -176,8 +178,12 @@ const imageStatus = {
   failed: "失败",
   cancelled: "已取消",
 };
-const expert = computed(() => ["expert", "admin"].includes(user.value?.role)),
-  admin = computed(() => user.value?.role === "admin");
+const expert = computed(() => props.embedded
+  ? user.value?.unified_capabilities?.includes('ai.review')
+  : ["expert", "admin"].includes(user.value?.role)),
+  admin = computed(() => props.embedded
+    ? user.value?.unified_capabilities?.includes('ai.models')
+    : user.value?.role === "admin");
 // 部门管理员：只能看/管自己部门的人
 const manager = computed(
   () => user.value?.role === "manager" || user.value?.scope_all === true
@@ -464,7 +470,7 @@ function closeGhPicker() {
 }
 // 温室平台地址：域名固定，可用 VITE 变量覆盖以便本地调试
 const greenhousePlatformBase = import.meta.env?.VITE_GREENHOUSE_PLATFORM_URL || "https://iot.jyaigreenhouse.com";
-const greenhousePlatformUrl = computed(()=>workspaceLink(greenhousePlatformBase, 'greenhouse', ghContext.value || incomingContext.value));
+const greenhousePlatformUrl = computed(()=>props.embedded ? window.location.origin+'/greenhouses/'+(ghContext.value?.greenhouse_id||incomingContext.value?.greenhouse_id||'') : workspaceLink(greenhousePlatformBase, 'greenhouse', ghContext.value || incomingContext.value));
 async function reviewIncomingGreenhouse() {
   if (!incomingContext.value) return;
   page.value = 'chat';
@@ -662,6 +668,8 @@ async function logout() {
   });
 }
 async function go(id) {
+  if(props.embedded && props.onNavigate) props.onNavigate(id);
+  if(page.value === id) return;
   page.value = id;
   menuOpen.value = false;
   error.value = "";
@@ -2145,6 +2153,8 @@ watch(
   { immediate: true }
 );
 
+defineExpose({navigate: go});
+
 onMounted(async () => {
   loadGhStatus();
   // 加载角色列表（含客户自定义角色）。失败不阻断：兜底用内置角色名。
@@ -2165,6 +2175,7 @@ onMounted(async () => {
     if (user.value) {
       await loadDepartments();
       await refresh();
+      if (page.value === 'team') await Promise.all([loadTeamUsers(),loadTeam()]);
     }
   } catch (e) {
     error.value = e.message;
@@ -2193,7 +2204,7 @@ onUnmounted(() => {
       <h1>
         {{ !ready ? "连接工作台…" : setup ? "创建管理员账号" : "欢迎回来" }}
       </h1>
-      <form v-if="ready" @submit.prevent="authenticate">
+      <form v-if="ready && !props.embedded" @submit.prevent="authenticate">
         <label
           >账号<input
             v-model="login.username"
@@ -2224,8 +2235,8 @@ onUnmounted(() => {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </section>
   </div>
-  <div v-else class="wb-layout">
-    <aside class="wb-sidebar" :class="{ open: menuOpen }">
+  <div v-else class="wb-layout" :class="{'wb-embedded':props.embedded}">
+    <aside v-if="!props.embedded" class="wb-sidebar" :class="{ open: menuOpen }">
       <div class="brand-line">
         <Sprout :size="27" /><strong
           >京阳智农 <small>AGRI INTELLIGENCE</small></strong
@@ -2295,9 +2306,9 @@ onUnmounted(() => {
         ><button @click="logout"><LogOut :size="16" />退出登录</button>
       </div>
     </aside>
-    <div class="sidebar-mask" v-if="menuOpen" @click="menuOpen = false"></div>
+    <div class="sidebar-mask" v-if="!props.embedded && menuOpen" @click="menuOpen = false"></div>
     <main class="wb-main">
-      <header class="wb-top">
+      <header v-if="!props.embedded" class="wb-top">
         <button
           class="menu-btn"
           aria-label="菜单"
