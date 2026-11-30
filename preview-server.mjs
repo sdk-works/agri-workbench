@@ -179,7 +179,7 @@ const demoFetch = async (url) => {
   }
 
   if (p.endsWith("/summary")) {
-    const id = p.split("/")[3];
+    const id = decodeURIComponent(p.split("/")[4]);
     const name = id === "GH-1" ? "1号棚（演示）" : "2号棚（演示）";
     // 每次调用都给新的采样时间：这样"预览后数据变化"的提示可以被真实触发，
     // 而不是靠伪造指纹来演示。
@@ -210,7 +210,7 @@ const demoFetch = async (url) => {
         values: { air_temperature: 20 + Math.sin(i / 12) * 4 },
       });
     }
-    return J({ greenhouse_id: "GH-1", metrics: ["air_temperature"], points: pts });
+    return J({ greenhouse_id: decodeURIComponent(p.split("/")[4]), metrics: ["air_temperature"], points: pts });
   }
 
   if (p.endsWith("/alarms")) {

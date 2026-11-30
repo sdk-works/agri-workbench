@@ -13,6 +13,7 @@
  * 3. **AI 只读**。这里没有任何控制按钮。要操作设备请去温室平台——
  *    这不是技术限制，是产品决定。
  */
+import {workspaceLink} from "./workspace-links.mjs";
 import { ref, computed, onMounted, watch } from "vue";
 import {
   Sprout, Thermometer, Droplets, Camera, AlertTriangle, WifiOff, Clock,
@@ -25,11 +26,13 @@ const props = defineProps({
   canManage: { type: Boolean, default: false },
 });
 
+const emit = defineEmits(["ask"]);
 const loading = ref(true);
 const err = ref("");
 const status = ref(null);
 const list = ref([]);
 const active = ref(null);
+const detailPlatformUrl = computed(()=>workspaceLink(props.platformUrl, "greenhouse", active.value ? {greenhouse_id:typeof active.value === "object" ? active.value.id : active.value} : null));
 const detail = ref(null);
 const detailErr = ref("");
 
@@ -289,7 +292,7 @@ onMounted(load);
       <button v-if="status.configured" class="gh-btn" @click="reprobe">
         <RefreshCw :size="13" />重新探测
       </button>
-      <a :href="platformUrl" target="_blank" rel="noopener noreferrer" class="gh-link">
+      <a :href="detailPlatformUrl" target="_blank" rel="noopener noreferrer" class="gh-link">
         直接去温室管理平台 <ExternalLink :size="14" />
       </a>
     </div>
@@ -392,7 +395,8 @@ onMounted(load);
                 </span>
               </div>
             </div>
-            <a :href="platformUrl" target="_blank" rel="noopener noreferrer" class="gh-link sm">
+            <button class="gh-btn" @click="emit('ask', active)">用本棚数据提问</button>
+            <a :href="detailPlatformUrl" target="_blank" rel="noopener noreferrer" class="gh-link sm">
               去平台操作 <ExternalLink :size="12" />
             </a>
           </header>
@@ -565,7 +569,7 @@ onMounted(load);
     <div v-if="status?.configured" class="gh-footer">
       <Info :size="12" />
       AI 侧只有读取权限。设备控制、参数下发、告警确认请回
-      <a :href="platformUrl" target="_blank" rel="noopener noreferrer">温室管理平台</a>。
+      <a :href="detailPlatformUrl" target="_blank" rel="noopener noreferrer">温室管理平台</a>。
     </div>
   </div>
 </template>

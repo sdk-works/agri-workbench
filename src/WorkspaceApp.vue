@@ -33,6 +33,7 @@ import {
   X,
   Check,
 } from "lucide-vue-next";
+import {readContext,workspaceLink} from "./workspace-links.mjs";
 import GreenhousePage from "./GreenhousePage.vue";
 import { call, download } from "./workspace-api";
 const user = ref(null),
@@ -394,6 +395,7 @@ const previewEnv = ref(null);
 const ghStatus = ref(null);
 const ghPicker = ref({ open: false, list: [], loading: false, err: "" });
 const ghPreview = ref(null); // 预览中的摘要
+const incomingContext = ref(readContext(window.location.search));
 const ghContext = ref(null); // 已确认附加的摘要
 
 function fmtFullTime(t) {
@@ -405,7 +407,7 @@ function fmtFullTime(t) {
 }
 
 const statusText = (s) =>
-  ({ fresh: "数据正常", stale: "数据已过期", offline: "设备离线", no_data: "无数据" })[s] || "状态未知";
+  ({ fresh: "数据新近", stale: "数据已过期", offline: "设备离线", no_data: "无数据" })[s] || "状态未知";
 
 async function loadGhStatus() {
   try {
@@ -449,6 +451,7 @@ function confirmGhContext() {
   };
   ghPicker.value.open = false;
   ghPreview.value = null;
+  dismissIncomingGreenhouse();
 }
 
 function clearGhContext() {
@@ -460,8 +463,24 @@ function closeGhPicker() {
   ghPreview.value = null;
 }
 // 温室平台地址：域名固定，可用 VITE 变量覆盖以便本地调试
-const greenhousePlatformUrl =
-  import.meta.env?.VITE_GREENHOUSE_PLATFORM_URL || "https://iot.jyaigreenhouse.com";
+const greenhousePlatformBase = import.meta.env?.VITE_GREENHOUSE_PLATFORM_URL || "https://iot.jyaigreenhouse.com";
+const greenhousePlatformUrl = computed(()=>workspaceLink(greenhousePlatformBase, 'greenhouse', ghContext.value || incomingContext.value));
+async function reviewIncomingGreenhouse() {
+  if (!incomingContext.value) return;
+  page.value = 'chat';
+  await openGhPicker();
+  const id = incomingContext.value.greenhouse_id;
+  if (ghPicker.value.err) return;
+  if (!ghPicker.value.list.some(g=>String(g.id)===id)) {
+    ghPicker.value.err = '当前账号未获该棚授权，或账号尚未关联。请在温室平台核对账号，再联系管理员关联。';
+    return;
+  }
+  await previewGh(id);
+}
+function dismissIncomingGreenhouse() {
+  incomingContext.value = null;
+  history.replaceState(null, '', window.location.pathname);
+}
 function toggleGroup(id) {
   openGroups.value = { ...openGroups.value, [id]: !openGroups.value[id] };
 }
@@ -2290,7 +2309,7 @@ onUnmounted(() => {
           ><span class="ws-tag">京阳 AI</span> / <strong>{{ title }}</strong></span
         ><!-- 测试环境标识：由服务端注入，静态构建里没有这个信息。
              这样同一份产物既能用于测试也能用于生产，标识不会漏带。 -->
-        <span v-if="previewEnv" class="preview-badge">{{ previewEnv.label }}</span>
+        <span v-if="previewEnv" class="preview-badge" :title="previewEnv.label">测试 · 演示数据</span>
         <span class="badge success">{{ roleNames[user.role] }}</span>
       </header>
       <div class="wb-content">
@@ -2310,10 +2329,15 @@ onUnmounted(() => {
             :api="call"
             :platform-url="greenhousePlatformUrl"
             :can-manage="canManageUsers"
+            @ask="id=>{incomingContext={greenhouse_id:String(id)};reviewIncomingGreenhouse();}"
           />
         </template>
 
         <template v-if="page === 'chat'">
+          <section v-if="incomingContext" class="incoming-greenhouse" role="status">
+            <div><b>已从温室管理进入</b><p>可预览本棚的已授权数据，再决定是否用于本轮问题。当前尚未关联数据。</p></div>
+            <div><button class="primary" @click="reviewIncomingGreenhouse">预览本棚数据</button><button @click="dismissIncomingGreenhouse">暂不关联</button></div>
+          </section>
           <p class="subtle intro">
             正常提问，随手选择更有帮助的回答。无需填写标注表，也可以直接继续聊。
           </p>
@@ -4341,6 +4365,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.incoming-greenhouse {display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;padding:18px;margin-bottom:18px;background:#edf6ef;border:1px solid #c8dfce;border-radius:12px;}
+.incoming-greenhouse p {margin:6px 0;color:#52665a;font-size:13px;}
+.incoming-greenhouse button {min-height:42px;margin:4px;}
+
 .login-screen {
   min-height: 100vh;
   display: grid;
@@ -5796,5 +5824,12 @@ a.text-button {
   .org-thead { display: none; }
   .org-trow { grid-template-columns: 1fr auto; height: auto; padding: 10px 12px; gap: 4px 10px; }
   .org-cell-actions { text-align: left; }
+}
+@media (max-width:760px) {
+  .wb-top {gap:8px;padding:0 12px;justify-content:flex-start;flex-wrap:wrap;height:auto;min-height:58px;}
+  .wb-top .crumb {white-space:nowrap;flex:1;min-width:0;font-size:12px;}
+  .wb-top .crumb strong {overflow:hidden;text-overflow:ellipsis;}
+  .wb-top .ws-tag,.wb-top .preview-badge,.wb-top .badge {flex-shrink:0;white-space:nowrap;}
+  .wb-top .preview-badge {font-size:10px;padding:3px 5px;}
 }
 </style>

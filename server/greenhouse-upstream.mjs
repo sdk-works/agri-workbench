@@ -277,6 +277,9 @@ export function createUpstreamProvider(env = {}, opts = {}) {
       if (!d || typeof d !== "object") {
         throw new UpstreamShapeError("摘要返回格式异常");
       }
+      if (d.greenhouse_id && String(d.greenhouse_id) !== String(greenhouseId)) {
+        throw new UpstreamShapeError("摘要返回的棚区与请求不一致");
+      }
       // 上游若按温室列名返回（temperature/humidity），转成契约 key。
       // 这是唯一允许的"兼容转换"——因为字段映射表已经核实过列名。
       const normalized = { ...d };
@@ -320,6 +323,9 @@ export function createUpstreamProvider(env = {}, opts = {}) {
       const d = await call(paths.series.replace("{id}", encodeURIComponent(greenhouseId)), {
         query: { metrics: cols, from, to, max_points: maxPoints },
       });
+      if (d?.greenhouse_id && String(d.greenhouse_id) !== String(greenhouseId)) {
+        throw new UpstreamShapeError("历史序列返回的棚区与请求不一致");
+      }
       return normalizeSeries({ ...d, greenhouse_id: d?.greenhouse_id || greenhouseId });
     },
 
