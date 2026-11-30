@@ -20,12 +20,27 @@ import {
   PhoneOff,
   Volume2,
   Sparkles,
+  Leaf,
+  ChevronDown,
+  ExternalLink,
+  Thermometer,
+  Droplets,
+  Camera,
+  Activity,
+  AlertTriangle,
+  WifiOff,
+  Clock,
+  X,
+  Check,
 } from "lucide-vue-next";
+import {readContext,workspaceLink} from "./workspace-links.mjs";
+import GreenhousePage from "./GreenhousePage.vue";
 import { call, download } from "./workspace-api";
+const props = defineProps({embedded: Boolean, initialPage: {type:String,default:"chat"}, onNavigate: Function});
 const user = ref(null),
   ready = ref(false),
   setup = ref(false),
-  page = ref("chat"),
+  page = ref(props.initialPage),
   busy = ref(false),
   error = ref(""),
   notice = ref("");
@@ -81,6 +96,16 @@ const annotation = ref(null),
   annotationForm = ref({}),
   annotationEvidence = ref(""),
   suggested = ref(null);
+// ── 角色管理（组织与权限页内） ──
+// 角色数据来自 /roles：内置 4 个（builtin:true，不可改删）+ 客户自定义。
+// 权限点清单也从同一接口取，避免前端硬编码权限名——两边不一致会导致
+// "界面上能勾但后端不认"。
+const roles = ref([]);
+const permCatalog = ref([]); // [{key,label}]
+const roleEditing = ref(null); // {key,name,permissions,builtin} 或 null
+const roleErr = ref("");
+const roleMsg = ref("");
+
 const users = ref([]),
   account = ref({
     username: "",
@@ -109,7 +134,8 @@ const departments = ref([]),
   entryForm = ref({});
 // 问题领域选项 = active 部门名（与后端 availableDomains 同步，新增部门自动出现）。
 const domainOptions = computed(() =>
-  departments.value.filter((d) => d.active !== false).map((d) => d.name)
+  departments.value.filter((d) => d.active !== false &&
+    (!props.embedded || user.value?.domains?.includes(d.name))).map((d) => d.name)
 );
 // 移动端侧边栏抽屉开关。
 const menuOpen = ref(false);
@@ -152,8 +178,12 @@ const imageStatus = {
   failed: "失败",
   cancelled: "已取消",
 };
-const expert = computed(() => ["expert", "admin"].includes(user.value?.role)),
-  admin = computed(() => user.value?.role === "admin");
+const expert = computed(() => props.embedded
+  ? user.value?.unified_capabilities?.includes('ai.review')
+  : ["expert", "admin"].includes(user.value?.role)),
+  admin = computed(() => props.embedded
+    ? user.value?.unified_capabilities?.includes('ai.models')
+    : user.value?.role === "admin");
 // 部门管理员：只能看/管自己部门的人
 const manager = computed(
   () => user.value?.role === "manager" || user.value?.scope_all === true
@@ -227,10 +257,14 @@ const accountDeptOptions = computed(() =>
     (d) => d.active !== false && !(account.value.dept_ids || []).includes(d.id)
   )
 );
-const assignableRoles = computed(() =>  admin.value
-    ? roleNames
-    : { employee: roleNames.employee, expert: roleNames.expert }
-);
+// 可分配的角色：
+//   管理员 → 全部（内置 + 自定义）
+//   部门管理员 → 只能设普通员工/领域专家（与后端约束一致）
+const assignableRoles = computed(() => {
+  const all = roleNames.value;
+  if (admin.value) return all;
+  return { employee: all.employee, expert: all.expert };
+});
 // 员工的问题领域跟随所属部门，不再手动选
 const myDepts = computed(() =>
   departments.value.filter(
@@ -256,12 +290,21 @@ const annotationStatus = computed(() => {
     return { class: "success", text: `已确认 v${a.revision}` };
   return { class: "amber", text: `草稿 v${a.revision}` };
 });
-const roleNames = {
+// 角色名：从 /roles 接口取（含客户自定义角色），内置 4 个作为兜底。
+// 为什么要有兜底：接口还没返回时（首屏），角色名不能是空白——
+// 那会让人以为账号没有角色。
+const BUILTIN_ROLE_NAMES = {
   employee: "普通员工",
   expert: "领域专家",
   manager: "部门管理员",
   admin: "管理员",
 };
+const customRoles = ref([]); // [{key,name,permissions,builtin}]
+const roleNames = computed(() => {
+  const out = { ...BUILTIN_ROLE_NAMES };
+  for (const r of customRoles.value) out[r.key] = r.name;
+  return out;
+});
 const statusNames = {
   queued: "待处理",
   running: "处理中",
@@ -300,28 +343,153 @@ const choices = {
   both_bad: "都不好",
   insufficient: "信息不足",
 };
-const nav = computed(() => {
-  return [
+// 导航按「任务语言」分三组，不再是一条平铺的功能清单。
+// 理由：一级菜单不该变成后台 sitemap。普通用户每天就三件事——
+// 问问题、查资料、看专家结论；组织权限和模型规则是管理员的事，收进「管理」。
+const navGroups = computed(() => {
+  const main = [
     { id: "chat", label: "农业问答", icon: MessageSquare },
-    ...(canManageUsers.value
-      ? [{ id: "team", label: "团队提问", icon: Users }]
-      : []),
-    { id: "images", label: "生成图片", icon: ImagePlus },
-    { id: "documents", label: "知识资料", icon: Library },
-    ...(expert.value
-      ? [
-          { id: "reviews", label: "专家评审", icon: ShieldCheck },
-          { id: "metrics", label: "质量看板", icon: LayoutDashboard },
-        ]
-      : []),
-    ...(canManageUsers.value
-      ? [{ id: "users", label: "组织与权限", icon: Users }]
-      : []),
-    ...(admin.value
-      ? [{ id: "settings", label: "模型与规则", icon: Settings }]
-      : []),
+    // 温室数据不再是独立的数据中心，而是问答里的「关联温室数据」+ 去温室工作空间的入口。
+    // 这里保留一个入口，是因为高频用户需要一眼看到"我的棚现在什么状态"。
+    { id: "greenhouse", label: "温室数据", icon: Sprout },
+    {
+      id: "tools",
+      label: "知识与工具",
+      icon: Library,
+      children: [
+        { id: "documents", label: "知识资料", icon: Library },
+        { id: "images", label: "生成图片", icon: ImagePlus },
+      ],
+    },
+  ];
+
+  // 协作与质量：按角色显示子项，普通员工看不到
+  const collab = [];
+  if (canManageUsers.value) collab.push({ id: "team", label: "团队提问", icon: Users });
+  if (expert.value) {
+    collab.push({ id: "reviews", label: "专家评审", icon: ShieldCheck });
+    collab.push({ id: "metrics", label: "质量看板", icon: LayoutDashboard });
+  }
+
+  const adminItems = [];
+  if (canManageUsers.value) adminItems.push({ id: "users", label: "组织与权限", icon: Users });
+  if (admin.value) adminItems.push({ id: "settings", label: "模型与规则", icon: Settings });
+
+  return [
+    { key: "main", label: "", items: main },
+    ...(collab.length ? [{ key: "collab", label: "协作与质量", items: collab }] : []),
+    ...(adminItems.length ? [{ key: "admin", label: "管理", items: adminItems }] : []),
   ];
 });
+
+// 扁平化用于查找标题、判断当前页是否在某个子项下
+const nav = computed(() =>
+  navGroups.value.flatMap((g) =>
+    g.items.flatMap((it) => (it.children ? [it, ...it.children] : [it])),
+  ),
+);
+
+// 分组展开状态：默认只展开包含当前页的那组
+const openGroups = ref({ main: true, tools: true });
+const wsMenuOpen = ref(false);
+// 测试环境标识：只在 /preview-env.json 存在时显示（生产环境不会返回它）
+const previewEnv = ref(null);
+
+// ── 温室上下文（问答用） ──
+// 刻意做成"选择 → 预览 → 确认"三步，而不是一个下拉框选完就直接塞给模型。
+// 用户必须看见"将要发送什么"再点确认，这是数据边界，不是交互装饰。
+const ghStatus = ref(null);
+const ghPicker = ref({ open: false, list: [], loading: false, err: "" });
+const ghPreview = ref(null); // 预览中的摘要
+const incomingContext = ref(readContext(window.location.search));
+const ghContext = ref(null); // 已确认附加的摘要
+
+function fmtFullTime(t) {
+  if (!t) return "—";
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return "—";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+const statusText = (s) =>
+  ({ fresh: "数据新近", stale: "数据已过期", offline: "设备离线", no_data: "无数据" })[s] || "状态未知";
+
+async function loadGhStatus() {
+  try {
+    ghStatus.value = await call("/greenhouse-status");
+  } catch {
+    ghStatus.value = null; // 拿不到就当未接通，不猜
+  }
+}
+
+async function openGhPicker() {
+  ghPicker.value = { open: true, list: [], loading: true, err: "" };
+  ghPreview.value = null;
+  try {
+    const r = await call("/greenhouses", undefined, "GET");
+    ghPicker.value.list = r.items || [];
+  } catch (e) {
+    ghPicker.value.err = e?.message || String(e);
+  } finally {
+    ghPicker.value.loading = false;
+  }
+}
+
+async function previewGh(id) {
+  ghPicker.value.loading = true;
+  try {
+    ghPreview.value = await call(`/greenhouses/${encodeURIComponent(id)}/context-preview`);
+  } catch (e) {
+    ghPicker.value.err = e?.message || String(e);
+  } finally {
+    ghPicker.value.loading = false;
+  }
+}
+
+function confirmGhContext() {
+  if (!ghPreview.value) return;
+  // 连指纹一起存：提交时要带回服务端比对，判断"用户确认的"和"模型收到的"是否同一份数据
+  ghContext.value = {
+    ...ghPreview.value.summary,
+    fingerprint: ghPreview.value.fingerprint,
+    previewed_at: ghPreview.value.previewed_at,
+  };
+  ghPicker.value.open = false;
+  ghPreview.value = null;
+  dismissIncomingGreenhouse();
+}
+
+function clearGhContext() {
+  ghContext.value = null;
+}
+
+function closeGhPicker() {
+  ghPicker.value.open = false;
+  ghPreview.value = null;
+}
+// 温室平台地址：域名固定，可用 VITE 变量覆盖以便本地调试
+const greenhousePlatformBase = import.meta.env?.VITE_GREENHOUSE_PLATFORM_URL || "https://iot.jyaigreenhouse.com";
+const greenhousePlatformUrl = computed(()=>props.embedded ? window.location.origin+'/greenhouses/'+(ghContext.value?.greenhouse_id||incomingContext.value?.greenhouse_id||'') : workspaceLink(greenhousePlatformBase, 'greenhouse', ghContext.value || incomingContext.value));
+async function reviewIncomingGreenhouse() {
+  if (!incomingContext.value) return;
+  page.value = 'chat';
+  await openGhPicker();
+  const id = incomingContext.value.greenhouse_id;
+  if (ghPicker.value.err) return;
+  if (!ghPicker.value.list.some(g=>String(g.id)===id)) {
+    ghPicker.value.err = '当前账号未获该棚授权，或账号尚未关联。请在温室平台核对账号，再联系管理员关联。';
+    return;
+  }
+  await previewGh(id);
+}
+function dismissIncomingGreenhouse() {
+  incomingContext.value = null;
+  history.replaceState(null, '', window.location.pathname);
+}
+function toggleGroup(id) {
+  openGroups.value = { ...openGroups.value, [id]: !openGroups.value[id] };
+}
 const title = computed(
   () => nav.value.find((n) => n.id === page.value)?.label || "农业问答",
 );
@@ -360,8 +528,117 @@ async function authenticate() {
     login.value.password = "";
     await loadDepartments();
     await refresh();
+    // 登录后才查得到温室状态：未登录时这个接口是 401，
+    // 在 onMounted 里查会静默失败，导致问答区的入口永远不出现。
+    loadGhStatus();
   });
 }
+// ── 角色管理逻辑 ──
+/**
+ * 权限点的中文名。
+ *
+ * 为什么前端要有一份：接口返回的是机器码（view_all_depts），
+ * 直接显示给客户等于让人读代码。这份映射只负责"说人话"，
+ * 不参与任何判定——判定永远在后端。
+ * 缺项时回落到原始代码，而不是显示空白（空白会让人以为权限丢了）。
+ */
+const PERM_LABELS = {
+  view_all_depts: "查看全部部门",
+  manage_users: "管理用户",
+  manage_all_users: "管理管理员账号",
+  see_all_users: "可见管理员列表",
+  assign_elevated_role: "授予管理层角色",
+  manage_depts: "管理部门",
+  manage_settings: "修改系统设置",
+  answer_as_expert: "以专家身份回答",
+  review: "审核答案",
+  approve_critical: "二审关键冲突",
+  publish_doc: "发布知识资料",
+};
+const permLabel = (key) => PERM_LABELS[key] || key;
+
+// 刷新当前登录用户：角色名/权限变了之后，页头显示要跟着变。
+async function refreshAccount() {
+  try {
+    const st = await call("/auth/status");
+    if (st.user) user.value = st.user;
+  } catch {
+    // 刷新失败不影响主流程：用户已经能看到角色列表，
+    // 页头显示旧名字比弹个错误更不打扰
+  }
+}
+
+async function loadRoles() {
+  try {
+    const r = await call("/roles");
+    roles.value = r.items || [];
+    permCatalog.value = r.permissions || [];
+  } catch (e) {
+    roleErr.value = e?.message || "角色加载失败";
+  }
+}
+
+function openNewRole() {
+  roleErr.value = "";
+  roleMsg.value = "";
+  roleEditing.value = { key: "", name: "", permissions: [], builtin: false };
+}
+
+function openEditRole(r) {
+  roleErr.value = "";
+  roleMsg.value = "";
+  roleEditing.value = { ...r, permissions: [...(r.permissions || [])] };
+}
+
+function togglePerm(key) {
+  const cur = roleEditing.value;
+  if (!cur) return;
+  const i = cur.permissions.indexOf(key);
+  if (i >= 0) cur.permissions.splice(i, 1);
+  else cur.permissions.push(key);
+}
+
+async function saveRole() {
+  const cur = roleEditing.value;
+  if (!cur) return;
+  roleErr.value = "";
+  roleMsg.value = "";
+  // 前端先做基本校验，但**不替代后端**——后端仍会再查一遍。
+  // 这里只是让用户少走一次往返。
+  if (!/^[a-z][a-z0-9_]{2,30}$/.test(cur.key || "")) {
+    roleErr.value = "角色标识应为 3–31 位小写字母/数字/下划线";
+    return;
+  }
+  try {
+    await call("/roles", {
+      key: cur.key,
+      name: cur.name || cur.key,
+      permissions: cur.permissions,
+    });
+    roleMsg.value = `已保存「${cur.name || cur.key}」`;
+    roleEditing.value = null;
+    await loadRoles();
+    // 角色名变了要同步刷新当前登录态显示
+    await refreshAccount();
+  } catch (e) {
+    roleErr.value = e?.message || "保存失败";
+  }
+}
+
+async function removeRole(r) {
+  roleErr.value = "";
+  roleMsg.value = "";
+  if (!confirm(`删除角色「${r.name}」？此操作不可撤销。`)) return;
+  try {
+    await call("/roles?key=" + encodeURIComponent(r.key), undefined, "DELETE");
+    roleMsg.value = `已删除「${r.name}」`;
+    await loadRoles();
+  } catch (e) {
+    // 后端会拦"还有用户在用"，把原因原样显示，别自己编
+    roleErr.value = e?.message || "删除失败";
+  }
+}
+
 async function loadDepartments() {
   departments.value = (await call("/departments")).items;
   // 管理员在部门停用/变动时回退到第一个；其他人由所属部门推导，不默认归属
@@ -391,6 +668,8 @@ async function logout() {
   });
 }
 async function go(id) {
+  if(props.embedded && props.onNavigate) props.onNavigate(id);
+  if(page.value === id) return;
   page.value = id;
   menuOpen.value = false;
   error.value = "";
@@ -559,7 +838,7 @@ async function refresh() {
     }
   }
   if (view === "users") {
-    const response = await call("/users");
+    const [response] = await Promise.all([call("/users"), loadRoles()]);
     if (current()) users.value = response.items;
   }
   if (view === "departments") {
@@ -730,6 +1009,12 @@ async function ask() {
         domain: domain.value,
         deep: deep.value,
         conversation_id: conversationId.value || undefined,
+        // 只传 greenhouse_id，**不传数值**。
+        // 服务端会用它重新取数并校验权限——如果传数值，任何人改请求就能往
+        // prompt 里塞假的"棚内数据"，模型会当真。
+        greenhouse_id: ghContext.value?.greenhouse_id || undefined,
+        // 预览指纹：服务端比对后若数据已变，会在回答依据里标注"提交时重新读取"
+        preview_fingerprint: ghContext.value?.fingerprint || undefined,
         image: pendingImage.value
           ? { data: pendingImage.value.data, mime: pendingImage.value.mime }
           : undefined,
@@ -739,6 +1024,9 @@ async function ask() {
     question.value = "";
     pendingImage.value = null;
     draft.value = null;
+    // 本轮用完即清：温室数据是"这一问的现场情况"，不该悄悄沿用到下一问。
+    // 用户想继续用就再点一次「关联温室数据」，那时会重新取最新数据。
+    ghContext.value = null;
     await refresh();
   });
 }
@@ -1865,7 +2153,19 @@ watch(
   { immediate: true }
 );
 
+defineExpose({navigate: go});
+
 onMounted(async () => {
+  loadGhStatus();
+  // 加载角色列表（含客户自定义角色）。失败不阻断：兜底用内置角色名。
+  call("/roles")
+    .then((r) => { if (r?.items) customRoles.value = r.items; })
+    .catch(() => {});
+  // 探测测试环境标识。失败就当生产环境，静默忽略——不能让这个请求影响主流程。
+  fetch("/preview-env.json", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d?.demo) previewEnv.value = d; })
+    .catch(() => {});
   // 接收安卓壳的语音事件
   window.__qingheVoice = handleVoiceEvent;
   try {
@@ -1875,6 +2175,7 @@ onMounted(async () => {
     if (user.value) {
       await loadDepartments();
       await refresh();
+      if (page.value === 'team') await Promise.all([loadTeamUsers(),loadTeam()]);
     }
   } catch (e) {
     error.value = e.message;
@@ -1903,7 +2204,7 @@ onUnmounted(() => {
       <h1>
         {{ !ready ? "连接工作台…" : setup ? "创建管理员账号" : "欢迎回来" }}
       </h1>
-      <form v-if="ready" @submit.prevent="authenticate">
+      <form v-if="ready && !props.embedded" @submit.prevent="authenticate">
         <label
           >账号<input
             v-model="login.username"
@@ -1934,8 +2235,8 @@ onUnmounted(() => {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </section>
   </div>
-  <div v-else class="wb-layout">
-    <aside class="wb-sidebar" :class="{ open: menuOpen }">
+  <div v-else class="wb-layout" :class="{'wb-embedded':props.embedded}">
+    <aside v-if="!props.embedded" class="wb-sidebar" :class="{ open: menuOpen }">
       <div class="brand-line">
         <Sprout :size="27" /><strong
           >京阳智农 <small>AGRI INTELLIGENCE</small></strong
@@ -1944,15 +2245,58 @@ onUnmounted(() => {
       <div class="workspace-label">
         农业 AI 工作空间<small>问答 · 知识 · 专家协作</small>
       </div>
-      <nav>
-        <button
-          v-for="n in nav"
-          :key="n.id"
-          :class="{ active: page === n.id }"
-          @click="go(n.id)"
-        >
-          <component :is="n.icon" :size="19" />{{ n.label }}
+
+      <!-- 工作空间切换：两个产品各自独立，通过明确入口跳转，不用 iframe 硬嵌 -->
+      <div class="ws-switch">
+        <button class="ws-current" @click="wsMenuOpen = !wsMenuOpen">
+          <Sprout :size="15" />
+          <span>京阳 AI</span>
+          <ChevronDown :size="14" />
         </button>
+        <div v-if="wsMenuOpen" class="ws-menu">
+          <div class="ws-menu-title">切换工作空间</div>
+          <button class="ws-item current" disabled>
+            <Sprout :size="16" />
+            <span><b>京阳 AI</b><small>农业问答 · 知识 · 专家</small></span>
+          </button>
+          <a class="ws-item" :href="greenhousePlatformUrl" target="_blank" rel="noopener noreferrer">
+            <Leaf :size="16" />
+            <span><b>温室管理</b><small>实时数据 · 告警 · 设备</small></span>
+            <ExternalLink :size="13" />
+          </a>
+          <div class="ws-hint">两个系统账号独立，首次进入需分别登录。</div>
+        </div>
+      </div>
+
+      <nav>
+        <template v-for="g in navGroups" :key="g.key">
+          <div v-if="g.label" class="nav-group-label">{{ g.label }}</div>
+          <template v-for="n in g.items" :key="n.id">
+            <!-- 有子项的分组：可折叠 -->
+            <button
+              v-if="n.children"
+              class="nav-parent"
+              :class="{ active: n.children.some((c) => c.id === page) }"
+              @click="toggleGroup(n.id)"
+            >
+              <component :is="n.icon" :size="19" />{{ n.label }}
+              <ChevronDown :size="14" class="nav-caret" :class="{ open: openGroups[n.id] }" />
+            </button>
+            <div v-if="n.children && openGroups[n.id]" class="nav-children">
+              <button
+                v-for="c in n.children"
+                :key="c.id"
+                :class="{ active: page === c.id }"
+                @click="go(c.id)"
+              >
+                <component :is="c.icon" :size="17" />{{ c.label }}
+              </button>
+            </div>
+            <button v-else-if="!n.children" :class="{ active: page === n.id }" @click="go(n.id)">
+              <component :is="n.icon" :size="19" />{{ n.label }}
+            </button>
+          </template>
+        </template>
       </nav>
       <div class="wb-profile">
         <strong>{{ user.name }}</strong
@@ -1962,9 +2306,9 @@ onUnmounted(() => {
         ><button @click="logout"><LogOut :size="16" />退出登录</button>
       </div>
     </aside>
-    <div class="sidebar-mask" v-if="menuOpen" @click="menuOpen = false"></div>
+    <div class="sidebar-mask" v-if="!props.embedded && menuOpen" @click="menuOpen = false"></div>
     <main class="wb-main">
-      <header class="wb-top">
+      <header v-if="!props.embedded" class="wb-top">
         <button
           class="menu-btn"
           aria-label="菜单"
@@ -1972,9 +2316,12 @@ onUnmounted(() => {
         >
           <Menu :size="18" />
         </button>
-        <span
-          >农业 AI 平台 / <strong>{{ title }}</strong></span
-        ><span class="badge success">{{ roleNames[user.role] }}</span>
+        <span class="crumb"
+          ><span class="ws-tag">京阳 AI</span> / <strong>{{ title }}</strong></span
+        ><!-- 测试环境标识：由服务端注入，静态构建里没有这个信息。
+             这样同一份产物既能用于测试也能用于生产，标识不会漏带。 -->
+        <span v-if="previewEnv" class="preview-badge" :title="previewEnv.label">测试 · 演示数据</span>
+        <span class="badge success">{{ roleNames[user.role] }}</span>
       </header>
       <div class="wb-content">
         <div class="heading">
@@ -1987,7 +2334,21 @@ onUnmounted(() => {
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <p v-if="notice" class="success-message" role="status">{{ notice }}</p>
+        <!-- 温室数据：AI 侧只读视图。未接通时显示"尚未接通"，不渲染任何数值。 -->
+        <template v-if="page === 'greenhouse'">
+          <GreenhousePage
+            :api="call"
+            :platform-url="greenhousePlatformUrl"
+            :can-manage="canManageUsers"
+            @ask="id=>{incomingContext={greenhouse_id:String(id)};reviewIncomingGreenhouse();}"
+          />
+        </template>
+
         <template v-if="page === 'chat'">
+          <section v-if="incomingContext" class="incoming-greenhouse" role="status">
+            <div><b>已从温室管理进入</b><p>可预览本棚的已授权数据，再决定是否用于本轮问题。当前尚未关联数据。</p></div>
+            <div><button class="primary" @click="reviewIncomingGreenhouse">预览本棚数据</button><button @click="dismissIncomingGreenhouse">暂不关联</button></div>
+          </section>
           <p class="subtle intro">
             正常提问，随手选择更有帮助的回答。无需填写标注表，也可以直接继续聊。
           </p>
@@ -2163,6 +2524,26 @@ onUnmounted(() => {
                     采用 {{ c.label }} 并结束另一条
                   </button>
                 </div>
+                <!-- 温室数据依据：让用户能确认"模型确实收到了这份数据"。
+                     之前只有前端 ghContext 在显示，模型根本收不到——
+                     这个区块是修复后新增的证据位。 -->
+                <details v-if="t.greenhouse_context" class="references gh-ref">
+                  <summary>
+                    本轮参考了温室数据：{{ t.greenhouse_context.greenhouse_name || t.greenhouse_context.greenhouse_id }}
+                    <span class="gh-ref-status" :class="t.greenhouse_context.data_status">
+                      {{ statusText(t.greenhouse_context.data_status) }}
+                    </span>
+                  </summary>
+                  <div v-if="t.greenhouse_context.version_changed" class="gh-ref-changed">
+                    <AlertTriangle :size="12" />
+                    你确认后数据已更新，以下为<strong>提交时重新读取</strong>的读数
+                  </div>
+                  <pre class="gh-ref-digest">{{ t.greenhouse_context.digest }}</pre>
+                  <p class="gh-ref-meta">
+                    取数时间：{{ fmtFullTime(t.greenhouse_context.fetched_at) }}
+                    <span v-if="!t.greenhouse_context.sampled_at"> · 采样时间未知</span>
+                  </p>
+                </details>
                 <details v-if="t.references?.length" class="references">
                   <summary>
                     本轮参考了 {{ t.references.length }} 个已审核资料片段
@@ -2203,6 +2584,31 @@ onUnmounted(() => {
                 </div>
               </article>
               <form class="panel composer-v3" @submit.prevent="ask">
+                <!-- 关联温室数据：默认不附加，用户主动选才进上下文。
+                     必须先预览再确认——不能"点一下就把棚里数据发给模型"。 -->
+                <div v-if="ghStatus?.configured" class="gh-context-bar">
+                  <button
+                    v-if="!ghContext"
+                    type="button"
+                    class="gh-ctx-add"
+                    @click="openGhPicker"
+                  >
+                    <Leaf :size="15" />关联温室数据
+                  </button>
+                  <div v-else class="gh-ctx-active">
+                    <Leaf :size="14" />
+                    <span>
+                      已关联 <b>{{ ghContext.greenhouse_name || ghContext.greenhouse_id }}</b>
+                      <em v-if="ghContext.data_status !== 'fresh'" class="gh-ctx-warn">
+                        （{{ statusText(ghContext.data_status) }}）
+                      </em>
+                    </span>
+                    <button type="button" class="gh-ctx-clear" title="清除本轮温室上下文" @click="clearGhContext">
+                      <X :size="13" />
+                    </button>
+                  </div>
+                </div>
+
                 <label v-if="!conversationId && allowedDomainOptions.length > 1"
                   >问题领域<select v-model="domain">
                     <option v-for="d in allowedDomainOptions">{{ d }}</option>
@@ -3098,6 +3504,99 @@ onUnmounted(() => {
               <button class="primary" @click="openNewUser">＋ 新增员工</button>
             </header>
 
+            <!-- ── 角色管理 ──
+                 放在员工列表之前：角色是"先定义再分配"的东西，
+                 客户通常先想清楚要哪些角色，再给人分配。 -->
+            <section class="panel role-block">
+              <header class="role-head">
+                <div>
+                  <h2>角色与权限</h2>
+                  <p class="subtle">
+                    内置 4 个角色由系统保证语义，不可修改或删除。自定义角色可以自由组合权限点。
+                  </p>
+                </div>
+                <button class="ghost" @click="openNewRole">＋ 新建角色</button>
+              </header>
+
+              <p v-if="roleErr" class="role-alert bad">{{ roleErr }}</p>
+              <p v-if="roleMsg" class="role-alert ok">{{ roleMsg }}</p>
+
+              <div class="role-grid">
+                <article
+                  v-for="r in roles"
+                  :key="r.key"
+                  class="role-card"
+                  :class="{ builtin: r.builtin }"
+                >
+                  <header>
+                    <strong>{{ r.name }}</strong>
+                    <span class="chip" :class="r.builtin ? '' : 'amber'">
+                      {{ r.builtin ? "内置" : "自定义" }}
+                    </span>
+                  </header>
+                  <code class="role-key">{{ r.key }}</code>
+                  <p class="role-perms">
+                    <template v-if="!r.permissions.length">
+                      <span class="subtle">无附加权限（只能看自己部门）</span>
+                    </template>
+                    <template v-else>
+                      <span v-for="p in r.permissions" :key="p" class="perm-tag">
+                        {{ permLabel(p) }}
+                      </span>
+                    </template>
+                  </p>
+                  <footer v-if="!r.builtin">
+                    <button class="ghost sm" @click="openEditRole(r)">编辑</button>
+                    <button class="ghost sm danger" @click="removeRole(r)">删除</button>
+                  </footer>
+                  <footer v-else class="role-locked">内置角色不可改</footer>
+                </article>
+              </div>
+
+              <!-- 编辑面板：用行内展开而不是弹窗，避免多层遮罩 -->
+              <div v-if="roleEditing" class="role-editor">
+                <header>
+                  <strong>{{ roleEditing.key ? "编辑角色" : "新建角色" }}</strong>
+                  <button class="ghost sm" @click="roleEditing = null">收起</button>
+                </header>
+                <div class="role-form">
+                  <label>
+                    <span>角色标识（英文，创建后不可改）</span>
+                    <input
+                      v-model="roleEditing.key"
+                      :disabled="!!roles.find((x) => x.key === roleEditing.key)"
+                      placeholder="例如 auditor"
+                    />
+                  </label>
+                  <label>
+                    <span>显示名称</span>
+                    <input v-model="roleEditing.name" placeholder="例如 只读审计员" />
+                  </label>
+                </div>
+                <div class="role-perm-picker">
+                  <div class="role-perm-label">权限点</div>
+                  <label
+                    v-for="p in permCatalog"
+                    :key="p.key"
+                    class="perm-check"
+                    :class="{ on: roleEditing.permissions.includes(p.key) }"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="roleEditing.permissions.includes(p.key)"
+                      @change="togglePerm(p.key)"
+                    />
+                    <span>{{ permLabel(p.key) }}</span>
+                    <code>{{ p.key }}</code>
+                  </label>
+                </div>
+                <footer class="role-editor-foot">
+                  <button class="primary" @click="saveRole">保存</button>
+                  <button class="ghost" @click="roleEditing = null">取消</button>
+                </footer>
+              </div>
+            </section>
+
             <div class="org-layout">
               <aside class="panel org-side">
                 <button
@@ -3805,11 +4304,82 @@ onUnmounted(() => {
       </div>
       <p class="voice-tip">说完停顿一下自动提交；回答边生成边朗读</p>
     </template>
+
   </div>
+
+
+
 </div>
+
+    <!-- 温室数据选择器：选棚 → 预览 → 确认。三步缺一不可。 -->
+    <div v-if="ghPicker.open" class="gh-modal-mask" @click.self="closeGhPicker">
+      <div class="gh-modal">
+        <header class="gh-modal-head">
+          <div>
+            <h3>关联温室数据</h3>
+            <p>选择要带入本次对话的棚区。确认前不会发送任何数据给模型。</p>
+          </div>
+          <button class="gh-modal-close" @click="closeGhPicker"><X :size="16" /></button>
+        </header>
+
+        <div v-if="ghPicker.err" class="gh-modal-err">{{ ghPicker.err }}</div>
+
+        <div v-if="!ghPreview" class="gh-modal-body">
+          <div v-if="ghPicker.loading" class="gh-modal-loading">正在读取…</div>
+          <div v-else-if="!ghPicker.list.length" class="gh-modal-empty">
+            没有可关联的棚区。需要管理员在「组织与权限」里分配棚权限。
+          </div>
+          <button
+            v-for="g in ghPicker.list"
+            :key="g.id"
+            class="gh-modal-item"
+            @click="previewGh(g.id)"
+          >
+            <Leaf :size="16" />
+            <span class="gh-mi-name">{{ g.name || g.id }}</span>
+            <span class="gh-mi-status" :class="g.summary ? g.summary.data_status : 'no_data'">
+              {{ g.summary ? statusText(g.summary.data_status) : "未知" }}
+            </span>
+            <ChevronRight :size="15" />
+          </button>
+        </div>
+
+        <div v-else class="gh-modal-body">
+          <div class="gh-preview-title">将要发送给模型的内容</div>
+          <pre class="gh-preview-text">{{ ghPreview.digest }}</pre>
+          <div class="gh-preview-lists">
+            <div>
+              <div class="gh-pl-head ok"><Check :size="13" />会发送</div>
+              <div class="gh-pl-items">{{ ghPreview.will_send.join("、") }}</div>
+            </div>
+            <div>
+              <div class="gh-pl-head no"><X :size="13" />不会发送</div>
+              <div class="gh-pl-items">{{ ghPreview.will_not_send.join("、") }}</div>
+            </div>
+          </div>
+          <div class="gh-preview-note">
+            这些数值只作为本轮问答的背景，不写入知识库，也不会长期保存。
+          </div>
+        </div>
+
+        <footer class="gh-modal-foot">
+          <template v-if="ghPreview">
+            <button class="gh-btn" @click="ghPreview = null">返回重选</button>
+            <button class="gh-btn primary" @click="confirmGhContext">
+              <Check :size="14" />确认关联
+            </button>
+          </template>
+          <button v-else class="gh-btn" @click="closeGhPicker">取消</button>
+        </footer>
+      </div>
+    </div>
 </template>
 
 <style scoped>
+.incoming-greenhouse {display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;padding:18px;margin-bottom:18px;background:#edf6ef;border:1px solid #c8dfce;border-radius:12px;}
+.incoming-greenhouse p {margin:6px 0;color:#52665a;font-size:13px;}
+.incoming-greenhouse button {min-height:42px;margin:4px;}
+
 .login-screen {
   min-height: 100vh;
   display: grid;
@@ -3872,8 +4442,148 @@ onUnmounted(() => {
   z-index: 10;
 }
 .workspace-label {
-  margin: 32px 0;
+  margin: 24px 0 14px;
   font-weight: 600;
+}
+
+/* ── 工作空间切换 ── */
+.ws-switch { position: relative; margin-bottom: 14px; }
+.ws-current {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 9px 12px; border: 1px solid #dfe6df; border-radius: 9px;
+  background: #f7faf7; color: #2f3d2f; font-size: 13px; font-weight: 500;
+  cursor: pointer;
+}
+.ws-current:hover { background: #f0f6f0; }
+.ws-current span { flex: 1; text-align: left; }
+.ws-menu {
+  position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0;
+  background: #fff; border: 1px solid #e3e8e3; border-radius: 11px;
+  box-shadow: 0 8px 24px rgba(40, 60, 40, 0.11); padding: 7px;
+}
+.ws-menu-title { font-size: 11px; color: #9aa79a; padding: 5px 8px 7px; }
+.ws-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 9px 9px; border: none; background: transparent; border-radius: 8px;
+  cursor: pointer; text-decoration: none; color: #2f3d2f; text-align: left;
+}
+.ws-item:hover { background: #f5f9f5; }
+.ws-item.current { background: #eef6ee; cursor: default; }
+.ws-item span { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.ws-item b { font-size: 13px; font-weight: 500; }
+.ws-item small { font-size: 11px; color: #8a968a; }
+.ws-hint { font-size: 10.5px; color: #9aa79a; padding: 8px 9px 4px; border-top: 1px solid #f2f6f2; margin-top: 5px; line-height: 1.6; }
+
+/* ── 分组导航 ── */
+.nav-group-label { font-size: 10.5px; color: #9aa79a; padding: 12px 12px 5px; letter-spacing: 0.04em; }
+.nav-parent { position: relative; }
+.nav-caret { margin-left: auto; transition: transform 0.15s; }
+.nav-caret.open { transform: rotate(180deg); }
+.nav-children { display: flex; flex-direction: column; }
+.nav-children button { padding-left: 34px !important; font-size: 13px; }
+.crumb { display: flex; align-items: center; gap: 7px; }
+
+/* ── 问答里的温室上下文 ── */
+/* 注意：style.css 里有 `.composer>div{display:flex;justify-content:space-between}`，
+   我的温室上下文条也是 composer 的直接子 div，会被那条规则命中，
+   导致内部按钮被挤成一条竖线。这里显式覆盖掉。 */
+.composer-v3 > .gh-context-bar {
+  display: block !important;
+  justify-content: flex-start !important;
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.gh-context-bar { margin-bottom: 12px; }
+.gh-ref { border-left: 3px solid #7ba87b; }
+.gh-ref-status { font-size: 10.5px; padding: 1px 7px; border-radius: 10px; margin-left: 6px; }
+.gh-ref-status.fresh { background: #e8f5e9; color: #2e7d32; }
+.gh-ref-status.stale { background: #fff4e0; color: #a06b00; }
+.gh-ref-status.offline { background: #fdecea; color: #b4442c; }
+.gh-ref-status.no_data { background: #f0f2f0; color: #7b8a7b; }
+.gh-ref-digest {
+  white-space: pre-wrap; font-family: inherit; font-size: 12px; line-height: 1.8;
+  background: #fafcfa; padding: 9px 11px; border-radius: 7px; margin: 6px 0 4px; color: #3c4a3c;
+}
+.gh-ref-meta { font-size: 11px; color: #8a968a; margin: 0; }
+.gh-ref-changed {
+  display: flex; align-items: center; gap: 5px; font-size: 11.5px;
+  color: #a06b00; background: #fffaf0; border-radius: 6px;
+  padding: 6px 9px; margin-bottom: 7px;
+}
+.gh-ctx-add {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 13px; border: 1px dashed #cfdccf; border-radius: 8px;
+  background: #fafcfa; color: #4a6b4a; font-size: 12.5px; cursor: pointer;
+}
+.gh-ctx-add:hover { background: #f2f8f2; border-color: #a9c4a9; }
+.gh-ctx-active {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border: 1px solid #cde3cd; border-radius: 8px;
+  background: #f2f9f2; color: #2f4d2f; font-size: 12.5px;
+}
+.gh-ctx-active b { font-weight: 600; }
+.gh-ctx-warn { color: #a06b00; font-style: normal; }
+.gh-ctx-clear {
+  margin-left: auto; border: none; background: transparent; cursor: pointer;
+  color: #7b8a7b; padding: 2px; border-radius: 4px; display: flex;
+}
+.gh-ctx-clear:hover { background: #e4efe4; color: #4a6b4a; }
+
+/* ── 选择器弹窗 ── */
+.gh-modal-mask {
+  position: fixed; inset: 0; z-index: 60; background: rgba(28, 40, 28, 0.34);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.gh-modal {
+  background: #fff; border-radius: 14px; width: min(560px, 100%);
+  max-height: min(80vh, 640px); display: flex; flex-direction: column;
+  box-shadow: 0 18px 48px rgba(24, 40, 24, 0.2);
+}
+.gh-modal-head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid #eef2ee; }
+.gh-modal-head h3 { margin: 0; font-size: 15.5px; color: #263026; }
+.gh-modal-head p { margin: 6px 0 0; font-size: 12.5px; color: #7b8a7b; line-height: 1.6; }
+.gh-modal-close { border: none; background: transparent; cursor: pointer; color: #8a968a; padding: 4px; border-radius: 6px; align-self: flex-start; }
+.gh-modal-close:hover { background: #f2f6f2; }
+.gh-modal-body { padding: 12px 20px; overflow: auto; flex: 1; }
+.gh-modal-loading, .gh-modal-empty { padding: 30px 10px; text-align: center; color: #8a968a; font-size: 13px; line-height: 1.7; }
+.gh-modal-err { margin: 12px 20px 0; padding: 9px 12px; background: #fdecea; color: #b4442c; border-radius: 8px; font-size: 12.5px; }
+.gh-modal-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 12px 10px; border: none; background: transparent; border-radius: 9px;
+  cursor: pointer; text-align: left; color: #2f3d2f;
+}
+.gh-modal-item:hover { background: #f5faf5; }
+.gh-mi-name { flex: 1; font-size: 13.5px; }
+.gh-mi-status { font-size: 11px; padding: 2px 8px; border-radius: 20px; }
+.gh-mi-status.fresh { background: #e8f5e9; color: #2e7d32; }
+.gh-mi-status.stale { background: #fff4e0; color: #a06b00; }
+.gh-mi-status.offline { background: #fdecea; color: #b4442c; }
+.gh-mi-status.no_data { background: #f0f2f0; color: #7b8a7b; }
+.gh-modal-foot { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px; border-top: 1px solid #eef2ee; }
+.gh-btn { display: inline-flex; align-items: center; gap: 5px; padding: 8px 15px; border: 1px solid #dde5dd; background: #fff; border-radius: 8px; font-size: 13px; color: #3c4a3c; cursor: pointer; }
+.gh-btn:hover { background: #f7faf7; }
+.gh-btn.primary { background: #3f7d3f; border-color: #3f7d3f; color: #fff; }
+.gh-btn.primary:hover { background: #366d36; }
+.gh-preview-title { font-size: 12px; color: #7b8a7b; margin-bottom: 8px; }
+.gh-preview-text {
+  background: #f8faf8; border: 1px solid #eef2ee; border-radius: 9px;
+  padding: 12px 14px; font-size: 12.5px; line-height: 1.85; color: #2f3d2f;
+  white-space: pre-wrap; font-family: inherit; margin: 0 0 14px;
+}
+.gh-preview-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gh-pl-head { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; margin-bottom: 5px; }
+.gh-pl-head.ok { color: #2e7d32; }
+.gh-pl-head.no { color: #8a968a; }
+.gh-pl-items { font-size: 11.5px; color: #6b7a6b; line-height: 1.7; }
+.gh-preview-note { margin-top: 14px; font-size: 11.5px; color: #9aa79a; line-height: 1.7; padding-top: 11px; border-top: 1px dashed #eef2ee; }
+.preview-badge {
+  font-size: 11px; padding: 3px 9px; border-radius: 5px;
+  background: #fff4e0; color: #a06b00; border: 1px solid #f0d9a8;
+  font-weight: 500; white-space: nowrap;
+}
+.ws-tag {
+  font-size: 11px; padding: 2px 7px; border-radius: 5px;
+  background: #eef6ee; color: #2e7d32; font-weight: 500;
 }
 .workspace-label small {
   display: block;
@@ -4253,15 +4963,20 @@ select {
 }
 .form-bottom {
   display: flex;
-  gap: 20px;
+  gap: 14px;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
 }
 .form-bottom small {
   font-size: 11px;
   line-height: 1.8;
   color: #7f8b81;
   max-width: 75%;
+  /* flex 项默认 min-width:auto，但中文没有断词点，会被压到 1 个字符宽后逐字竖排。
+     这是基线就有的问题（原来这一行文字也在），顺手修掉。 */
+  flex: 1 1 auto;
+  min-width: 12em;
 }
 .references {
   font-size: 12px;
@@ -4998,6 +5713,40 @@ a.text-button {
   .team-thread { max-height: none; }
 }
 
+/* ── 角色管理 ───────────────────────── */
+.role-block { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.role-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.role-head h2 { margin: 0 0 4px; font-size: 15px; }
+.role-head .subtle { margin: 0; font-size: 12.5px; }
+.role-alert { margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+.role-alert.bad { background: #fff4f2; color: #a33; border: 1px solid #f3d3cc; }
+.role-alert.ok { background: #f2f9f1; color: #2d6b34; border: 1px solid #cfe6cc; }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.role-card { border: 1px solid #e4ebe1; border-radius: 10px; padding: 10px 12px; background: #fdfefd; display: flex; flex-direction: column; gap: 6px; }
+.role-card.builtin { background: #f7f9f6; }
+.role-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.role-card strong { font-size: 13.5px; color: #26382c; }
+.role-key { font-size: 11.5px; color: #7c8c80; background: #f1f5ef; padding: 1px 6px; border-radius: 4px; align-self: flex-start; }
+.role-perms { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.perm-tag { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; background: #eaf3e7; color: #3c6440; }
+.role-card footer { display: flex; gap: 6px; margin-top: 4px; }
+.role-locked { font-size: 11.5px; color: #9aa79d; }
+.ghost.sm { padding: 3px 9px; font-size: 12px; }
+.ghost.sm.danger { color: #a33; }
+.role-editor { border: 1px solid #d8e5d4; border-radius: 10px; padding: 12px; background: #fbfdfa; display: flex; flex-direction: column; gap: 12px; }
+.role-editor > header { display: flex; align-items: center; justify-content: space-between; }
+.role-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.role-form label { display: flex; flex-direction: column; gap: 4px; }
+.role-form label span { font-size: 12px; color: #5c6f61; }
+.role-form input { padding: 7px 10px; border: 1px solid #dbe5d7; border-radius: 8px; font-size: 13px; }
+.role-form input:disabled { background: #f2f5f0; color: #8b9a8e; }
+.role-perm-picker { display: flex; flex-direction: column; gap: 6px; }
+.role-perm-label { font-size: 12px; color: #5c6f61; }
+.perm-check { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #e4ebe1; border-radius: 8px; font-size: 13px; cursor: pointer; background: #fff; }
+.perm-check.on { border-color: #9dc794; background: #f3faf0; }
+.perm-check code { margin-left: auto; font-size: 11px; color: #9aa79d; }
+.role-editor-foot { display: flex; gap: 8px; }
+
 /* ── 组织与权限 ───────────────────────── */
 .org-page { display: flex; flex-direction: column; gap: 14px; }
 .org-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -5086,5 +5835,12 @@ a.text-button {
   .org-thead { display: none; }
   .org-trow { grid-template-columns: 1fr auto; height: auto; padding: 10px 12px; gap: 4px 10px; }
   .org-cell-actions { text-align: left; }
+}
+@media (max-width:760px) {
+  .wb-top {gap:8px;padding:0 12px;justify-content:flex-start;flex-wrap:wrap;height:auto;min-height:58px;}
+  .wb-top .crumb {white-space:nowrap;flex:1;min-width:0;font-size:12px;}
+  .wb-top .crumb strong {overflow:hidden;text-overflow:ellipsis;}
+  .wb-top .ws-tag,.wb-top .preview-badge,.wb-top .badge {flex-shrink:0;white-space:nowrap;}
+  .wb-top .preview-badge {font-size:10px;padding:3px 5px;}
 }
 </style>

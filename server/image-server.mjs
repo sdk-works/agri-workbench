@@ -19,12 +19,13 @@ const fail = (message, status = 400) => {
 
 // 图片任务模块：员工经青禾提交固定 FLUX 工作流，查看/取消/下载均校验归属。
 // ComfyUI 只监听本机，本模块通过 127.0.0.1:8188 调用；不暴露给普通员工。
-export function createImageServer({ repo, env, json, readBody }) {
+export function createImageServer({ repo, env, json, readBody, externalIdentity = null }) {
   const comfyUrl = (env.IMAGE_COMFY_URL || "http://127.0.0.1:8188").replace(/\/$/, "");
   const outputDir = env.IMAGE_OUTPUT_DIR || "/home/jingyang/agri-image/output";
   fs.mkdirSync(outputDir, { recursive: true });
 
   async function userFor(req) {
+    if(externalIdentity?.enabled) return externalIdentity.userFor(req);
     const token = String(req.headers.cookie || "")
       .split(";")
       .map((x) => x.trim())
@@ -148,6 +149,7 @@ export function createImageServer({ repo, env, json, readBody }) {
   // 创建并提交一个图片任务（供 HTTP 路由与问答配图复用）。
   // u 需含 id/tenant/username；返回最终 task（含 comfy_prompt_id 或 failed 状态）。
   async function createTask(u, { prompt, size }) {
+    if (externalIdentity?.enabled) await externalIdentity.revalidate(u,"ai.images");
     const p = String(prompt || "").trim();
     if (!p) fail("提示词不能为空");
     if (p.length > 2000) fail("提示词过长（最多 2000 字符）");

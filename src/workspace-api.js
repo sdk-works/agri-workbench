@@ -2,7 +2,8 @@ export async function call(path, body, method) {
   const res = await fetch("/api/v2" + path, {
     method: method || (body === undefined ? "GET" : "POST"),
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-Workbench": "1" },
+    headers: { "Content-Type": "application/json", "X-Workbench": "1",
+      ...(localStorage.getItem("token") ? {Authorization:"Bearer "+localStorage.getItem("token")} : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(60000),
   });
@@ -19,6 +20,7 @@ export async function call(path, body, method) {
   if (!res.ok) {
     const error = Error((data && data.error) || `请求失败 ${res.status}`);
     error.status = res.status;
+    if(res.status===401 && window.__JY_UNIFIED__) window.dispatchEvent(new CustomEvent("platform-session-expired"));
     throw error;
   }
   return data;

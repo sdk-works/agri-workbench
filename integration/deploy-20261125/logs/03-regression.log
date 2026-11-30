@@ -1,0 +1,23 @@
+# 全量回归（候选 010341e）
+# 生成时间: 2026-11-25T15:01:57+08:00
+
+assets.test.mjs: # tests 11 # pass 11 # fail 0 
+concurrency.test.mjs: # tests 7 # pass 7 # fail 0 
+domain-scope.test.mjs: # tests 6 # pass 6 # fail 0 
+greenhouse-contract.test.mjs: # tests 46 # pass 46 # fail 0 
+greenhouse-readonly.test.mjs: # tests 64 # pass 64 # fail 0 
+image-hardening.test.mjs: # tests 12 # pass 12 # fail 0 
+image-list-sync.test.mjs: # tests 4 # pass 4 # fail 0 
+judge-policy.test.mjs: # tests 6 # pass 2 # fail 4 
+model-switch.test.mjs: # tests 3 # pass 3 # fail 0 
+pipeline.test.mjs: # tests 10 # pass 10 # fail 0 
+review.test.mjs: # tests 12 # pass 12 # fail 0 
+routing.test.mjs: # tests 3 # pass 3 # fail 0 
+scope-all.test.mjs: # tests 4 # pass 4 # fail 0 
+team-view.test.mjs: # tests 3 # pass 3 # fail 0 
+transport-review.test.mjs: # tests 9 # pass 7 # fail 0 
+transport.test.mjs: # tests 4 # pass 4 # fail 0 
+voice-image-extra.test.mjs: # tests 6 # pass 6 # fail 0 
+voice-image.test.mjs: # tests 8 # pass 8 # fail 0 
+voice-turn.test.mjs: # tests 4 # pass 4 # fail 0 
+workspace.test.mjs: # tests 21 # pass 19 # fail 2 

@@ -1,0 +1,286 @@
+TAP version 13
+# Subtest: 新鲜度：阈值内判 fresh
+ok 1 - 新鲜度：阈值内判 fresh
+  ---
+  duration_ms: 6.1083
+  type: 'test'
+  ...
+# Subtest: 新鲜度：超 stale 未到 offline 判 stale
+ok 2 - 新鲜度：超 stale 未到 offline 判 stale
+  ---
+  duration_ms: 0.3248
+  type: 'test'
+  ...
+# Subtest: 新鲜度：超 offline 判 offline
+ok 3 - 新鲜度：超 offline 判 offline
+  ---
+  duration_ms: 0.2026
+  type: 'test'
+  ...
+# Subtest: 新鲜度：一个时间都没有判 no_data，不是 fresh
+ok 4 - 新鲜度：一个时间都没有判 no_data，不是 fresh
+  ---
+  duration_ms: 0.1837
+  type: 'test'
+  ...
+# Subtest: 新鲜度：优先用采样时间而不是接收时间
+ok 5 - 新鲜度：优先用采样时间而不是接收时间
+  ---
+  duration_ms: 0.6651
+  type: 'test'
+  ...
+# Subtest: 读数：缺失值返回 null，不补 0
+ok 6 - 读数：缺失值返回 null，不补 0
+  ---
+  duration_ms: 0.4958
+  type: 'test'
+  ...
+# Subtest: 读数：空字符串与 undefined 都算缺失
+ok 7 - 读数：空字符串与 undefined 都算缺失
+  ---
+  duration_ms: 0.351
+  type: 'test'
+  ...
+# Subtest: 读数：非数字字符串算缺失，不静默变 NaN
+ok 8 - 读数：非数字字符串算缺失，不静默变 NaN
+  ---
+  duration_ms: 0.2012
+  type: 'test'
+  ...
+# Subtest: 读数：单位不符标 unit_suspect 且不换算
+ok 9 - 读数：单位不符标 unit_suspect 且不换算
+  ---
+  duration_ms: 0.4559
+  type: 'test'
+  ...
+# Subtest: 读数：单位正确时不带 suspect 标记
+ok 10 - 读数：单位正确时不带 suspect 标记
+  ---
+  duration_ms: 0.5417
+  type: 'test'
+  ...
+# Subtest: 读数：time_quality=0 时值标 suspect
+ok 11 - 读数：time_quality=0 时值标 suspect
+  ---
+  duration_ms: 0.2699
+  type: 'test'
+  ...
+# Subtest: 读数：不在白名单的指标直接丢弃
+ok 12 - 读数：不在白名单的指标直接丢弃
+  ---
+  duration_ms: 0.1575
+  type: 'test'
+  ...
+# Subtest: 读数：0 是有效值，不能当缺失
+ok 13 - 读数：0 是有效值，不能当缺失
+  ---
+  duration_ms: 0.1227
+  type: 'test'
+  ...
+# Subtest: 摘要：sampled_at 为 null 时强制 time_quality=0
+ok 14 - 摘要：sampled_at 为 null 时强制 time_quality=0
+  ---
+  duration_ms: 0.3145
+  type: 'test'
+  ...
+# Subtest: 摘要：列出未返回的指标
+ok 15 - 摘要：列出未返回的指标
+  ---
+  duration_ms: 0.3495
+  type: 'test'
+  ...
+# Subtest: 摘要：全指标缺失时 missing 列全
+ok 16 - 摘要：全指标缺失时 missing 列全
+  ---
+  duration_ms: 0.9841
+  type: 'test'
+  ...
+# Subtest: 序列：相邻点间隔超阈值时生成 gap
+ok 17 - 序列：相邻点间隔超阈值时生成 gap
+  ---
+  duration_ms: 1.1448
+  type: 'test'
+  ...
+# Subtest: 序列：间隔正常时没有 gap
+ok 18 - 序列：间隔正常时没有 gap
+  ---
+  duration_ms: 0.2567
+  type: 'test'
+  ...
+# Subtest: 序列：缺失的 metric 不写 key，不补 0
+ok 19 - 序列：缺失的 metric 不写 key，不补 0
+  ---
+  duration_ms: 0.1798
+  type: 'test'
+  ...
+# Subtest: 序列：点按时间升序排，即使上游乱序
+ok 20 - 序列：点按时间升序排，即使上游乱序
+  ---
+  duration_ms: 0.1933
+  type: 'test'
+  ...
+# Subtest: 序列：没有点时标 empty
+ok 21 - 序列：没有点时标 empty
+  ---
+  duration_ms: 0.1316
+  type: 'test'
+  ...
+# Subtest: 序列：无时间的点被丢弃而不是猜时间
+ok 22 - 序列：无时间的点被丢弃而不是猜时间
+  ---
+  duration_ms: 0.1268
+  type: 'test'
+  ...
+# Subtest: 序列：sampled_at 优先作为点时间
+ok 23 - 序列：sampled_at 优先作为点时间
+  ---
+  duration_ms: 0.2511
+  type: 'test'
+  ...
+# Subtest: 照片：没有拍摄时间时 captured_at_known=false
+ok 24 - 照片：没有拍摄时间时 captured_at_known=false
+  ---
+  duration_ms: 0.2673
+  type: 'test'
+  ...
+# Subtest: 照片：没有 sign 函数时不给可点链接
+ok 25 - 照片：没有 sign 函数时不给可点链接
+  ---
+  duration_ms: 0.1111
+  type: 'test'
+  ...
+# Subtest: 照片：有 sign 时生成自家路径，不含上游地址
+ok 26 - 照片：有 sign 时生成自家路径，不含上游地址
+  ---
+  duration_ms: 0.1632
+  type: 'test'
+  ...
+# Subtest: 照片：不可用时不给原图链接
+ok 27 - 照片：不可用时不给原图链接
+  ---
+  duration_ms: 0.1267
+  type: 'test'
+  ...
+# Subtest: 摘要文本：采样时间未知时明说未知，不写接收时间冒充
+ok 28 - 摘要文本：采样时间未知时明说未知，不写接收时间冒充
+  ---
+  duration_ms: 0.3601
+  type: 'test'
+  ...
+# Subtest: 摘要文本：过期数据必须提示不能当当前状态
+ok 29 - 摘要文本：过期数据必须提示不能当当前状态
+  ---
+  duration_ms: 0.1779
+  type: 'test'
+  ...
+# Subtest: 摘要文本：不含内部 ID 与设备号
+ok 30 - 摘要文本：不含内部 ID 与设备号
+  ---
+  duration_ms: 0.2176
+  type: 'test'
+  ...
+# Subtest: 摘要文本：单位存疑要标出来
+ok 31 - 摘要文本：单位存疑要标出来
+  ---
+  duration_ms: 0.1471
+  type: 'test'
+  ...
+# Subtest: 指标白名单：8 个，含标签与单位
+ok 32 - 指标白名单：8 个，含标签与单位
+  ---
+  duration_ms: 0.1183
+  type: 'test'
+  ...
+# Subtest: scope_complete=true：棚列表作为完整范围约束
+ok 33 - scope_complete=true：棚列表作为完整范围约束
+  ---
+  duration_ms: 0.7659
+  type: 'test'
+  ...
+# Subtest: scope_complete=true 但列表为空：约束为空集（确实没棚）
+ok 34 - scope_complete=true 但列表为空：约束为空集（确实没棚）
+  ---
+  duration_ms: 0.1134
+  type: 'test'
+  ...
+# Subtest: **scope_complete=false：不作约束**（否则空列表会被当成没棚）
+ok 35 - **scope_complete=false：不作约束**（否则空列表会被当成没棚）
+  ---
+  duration_ms: 0.1472
+  type: 'test'
+  ...
+# Subtest: scope_complete=false 即使给了列表也不作约束
+ok 36 - scope_complete=false 即使给了列表也不作约束
+  ---
+  duration_ms: 0.1013
+  type: 'test'
+  ...
+# Subtest: **scope_complete 缺失时拒绝读取**（契约要求必填，不推断）
+ok 37 - **scope_complete 缺失时拒绝读取**（契约要求必填，不推断）
+  ---
+  duration_ms: 0.0962
+  type: 'test'
+  ...
+# Subtest: **scope_complete 缺失且列表为空时也拒绝**（不退回 AI 授权表）
+ok 38 - **scope_complete 缺失且列表为空时也拒绝**（不退回 AI 授权表）
+  ---
+  duration_ms: 0.1296
+  type: 'test'
+  ...
+# Subtest: scope_complete=null 与 undefined 一样拒绝
+ok 39 - scope_complete=null 与 undefined 一样拒绝
+  ---
+  duration_ms: 0.1109
+  type: 'test'
+  ...
+# Subtest: 只有明确 false 才允许退回 AI 侧授权（唯一例外）
+ok 40 - 只有明确 false 才允许退回 AI 侧授权（唯一例外）
+  ---
+  duration_ms: 0.0887
+  type: 'test'
+  ...
+# Subtest: 指纹是 SHA-256 截断，不是 32 位简单哈希
+ok 41 - 指纹是 SHA-256 截断，不是 32 位简单哈希
+  ---
+  duration_ms: 1.0858
+  type: 'test'
+  ...
+# Subtest: 指纹：同内容必同指纹
+ok 42 - 指纹：同内容必同指纹
+  ---
+  duration_ms: 0.3369
+  type: 'test'
+  ...
+# Subtest: 指纹：读数顺序不影响结果（排序后计算）
+ok 43 - 指纹：读数顺序不影响结果（排序后计算）
+  ---
+  duration_ms: 0.1932
+  type: 'test'
+  ...
+# Subtest: 指纹：读数、采样时间、状态任一变化都要变
+ok 44 - 指纹：读数、采样时间、状态任一变化都要变
+  ---
+  duration_ms: 0.3534
+  type: 'test'
+  ...
+# Subtest: 指纹：字段拼接有分隔，不会因拼接歧义撞车
+ok 45 - 指纹：字段拼接有分隔，不会因拼接歧义撞车
+  ---
+  duration_ms: 0.1788
+  type: 'test'
+  ...
+# Subtest: 指纹：缺失值不进指纹（缺测与有值必须区分）
+ok 46 - 指纹：缺失值不进指纹（缺测与有值必须区分）
+  ---
+  duration_ms: 0.1504
+  type: 'test'
+  ...
+1..46
+# tests 46
+# suites 0
+# pass 46
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 399.7225

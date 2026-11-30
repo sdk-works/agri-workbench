@@ -1,0 +1,601 @@
+openapi: 3.0.3
+info:
+  title: 温室只读数据接口（供京阳 AI 消费）
+  version: 1.0.0-draft
+  description: |
+    **用途**：京阳 AI 服务端读取温室平台数据的只读接口契约。
+
+    **三条硬约束**：
+    1. 本契约**只有读**。没有设备控制、参数下发、告警确认、MQTT 发布接口，以后也不加。
+    2. 所有接口必须做**逐棚授权**校验，不能只靠角色。当前温室端 `users` 表无 company_id、
+       `Greenhouse` 表无归属字段、权限只有四级角色——**无法表达"张三只能看 3 号棚"**。
+       这是本契约要求 V2 窗口补齐的第一项（见协作清单 G-01）。
+    3. 时间语义必须分清：`received_at`（平台收到时间）与 `sampled_at`（设备采样时间）
+       是两个字段，不得互相顶替。`sampled_at` 为 null 时，`time_quality` 必须为 0。
+
+    **当前状态**：draft。温室端尚未实现，AI 侧按此契约写 adapter，用测试替身验证。
+
+servers:
+  - url: https://iot.jyaigreenhouse.com/api
+    description: 生产（尚未提供 AI 只读凭据）
+  - url: https://iot-staging.jyaigreenhouse.com/api
+    description: 隔离环境（待 V2 提供）
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: identity
+    description: 身份与授权
+  - name: greenhouses
+    description: 棚与摘要
+  - name: telemetry
+    description: 遥测与历史
+  - name: alarms
+    description: 告警只读摘要
+  - name: photos
+    description: 照片元数据与取图
+
+paths:
+  /v1/ai/whoami:
+    get:
+      tags: [identity]
+      summary: 校验凭据并返回该凭据可访问的棚
+      description: |
+        AI 服务端启动时与定期校验用。返回的 `greenhouse_ids` 是**该凭据本人**可访问的棚，
+        不是全量。AI 侧用它做交叉校验：AI 自己的授权表 ∩ 上游返回的棚 = 实际可读集合。
+        两边不一致时取交集（更严的一边生效）。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                # scope_complete 必填：缺失时 AI 侧拒绝读取（不推断、不退回授权表）
+                required: [subject, greenhouse_ids, scope_complete]
+                properties:
+                  subject:
+                    type: string
+                    description: 上游用户唯一标识（AI 侧用它做关联）
+                  display_name:
+                    type: string
+                  role:
+                    type: string
+                    enum: [super_admin, admin, operator, viewer]
+                  greenhouse_ids:
+                    type: array
+                    items:
+                      type: string
+                    description: 该主体可访问的棚 ID 列表
+                  scope_complete:
+                    type: boolean
+                    description: |
+                      **必填。** 上游是否已按该用户过滤 `greenhouse_ids`。
+                      三种取值含义完全不同，实现方必须如实返回，消费方不得用默认值抹平。
+
+                      **缺失该字段时，AI 侧一律拒绝读取**（返回 502 并提示契约违规），
+                      不做"宽松推断"、不退回 AI 侧授权表。理由：AI 侧授权表表达的是
+                      "管理员给了哪些棚"，不等于"这个温室账号真的能看这些棚"。
+                      把"上游没说"当成"上游没限制"，等于越权。
+
+                      | 取值 | 含义 | `greenhouse_ids` 能否作为授权依据 |
+                      |---|---|---|
+                      | `true` | 已按用户过滤，列表是完整答案 | **能**。空列表 = 该用户确实没有棚 |
+                      | `false` | 不支持按用户过滤，列表可能是全量或为空 | **不能**。必须忽略，改由调用方自己的授权表决定 |
+                      | 省略/null | **契约违规** | **不能**。AI 侧拒绝读取（502），要求上游补字段 |
+
+                      **为什么必须区分**：把 `false` 当 `true`，会让"上游不支持过滤 + 空列表"
+                      被理解为"该用户没有棚"，用户绑定成功却看不到任何棚；
+                      把 `true` 当"未声明"，会让"上游过滤后一个棚都没有"被当成"不约束"，
+                      从而**越权放行**。两个方向都是安全问题。
+
+                      **实现要求**：温室端必须始终显式返回该字段。
+                      能做到按用户过滤就返回 `true`；做不到就返回 `false`（AI 侧会按约定
+                      退回自己的逐棚授权表）。**不要省略**——省略会让调用方无法判断该信谁，
+                      只能拒绝服务。
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/ai/greenhouses:
+    get:
+      tags: [greenhouses]
+      summary: 列出当前凭据可访问的棚
+      description: |
+        必须按凭据过滤。当前温室端 `/greenhouses/` 无鉴权、无过滤（返回全量 100 条），
+        本接口要求改为按主体过滤。未实现前，AI 侧不得调用。
+      parameters:
+        - name: ids
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+          description: 只取指定棚；服务端仍需校验每个 ID 的权限
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GreenhouseBrief"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/ai/greenhouses/{greenhouse_id}/summary:
+    get:
+      tags: [greenhouses]
+      summary: 单棚实时摘要
+      description: |
+        返回该棚最新一组指标 + 时间语义 + 状态。**不是**把数据库里最新一行原样吐出：
+        必须区分"最新值是什么时候采的"和"平台什么时候收到的"。
+
+        缺失的指标**不要补 0**，直接不出现该 key，或在 `missing` 里列出。
+      parameters:
+        - $ref: "#/components/parameters/GreenhouseId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GreenhouseSummary"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/ai/greenhouses/{greenhouse_id}/series:
+    get:
+      tags: [telemetry]
+      summary: 指定指标的历史序列
+      description: |
+        返回按时间升序的点列。**必须保留缺口**：相邻两点间隔超过 `gap_threshold_seconds`
+        时，在 `gaps` 里显式列出区间，不要把首尾相连让人误以为连续。
+
+        点结构里 `sampled_at` 可为 null；为 null 时客户端必须显示"采样时间未知"，
+        不得用 `received_at` 冒充。
+      parameters:
+        - $ref: "#/components/parameters/GreenhouseId"
+        - name: metrics
+          in: query
+          required: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/MetricKey"
+          description: 指标白名单，服务端只允许契约中定义的 key
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: max_points
+          in: query
+          schema:
+            type: integer
+            default: 500
+            maximum: 2000
+          description: 服务端降采样上限；超过时按时间桶取平均并置 downsampled=true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesResponse"
+        "400":
+          description: 参数非法（时间范围过大、指标不在白名单）
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /v1/ai/greenhouses/{greenhouse_id}/alarms:
+    get:
+      tags: [alarms]
+      summary: 告警只读摘要
+      description: |
+        只读。**不提供告警确认接口给 AI**——确认告警是运营动作，必须回温室平台做。
+      parameters:
+        - $ref: "#/components/parameters/GreenhouseId"
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, cleared, all]
+            default: active
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AlarmBrief"
+                  counts:
+                    type: object
+                    properties:
+                      active:
+                        type: integer
+                      cleared:
+                        type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /v1/ai/greenhouses/{greenhouse_id}/photos:
+    get:
+      tags: [photos]
+      summary: 照片元数据列表
+      description: |
+        **只返回元数据，不返回图片二进制**。缩略图/原图走下面的 `photo-file`。
+
+        当前相机原图在本地服务器，云端无法直接访问。此接口在本地服务器不可达时
+        必须返回 `local_offline: true` 并给出 `hint`，**不要**返回空数组假装"没有照片"。
+      parameters:
+        - $ref: "#/components/parameters/GreenhouseId"
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, local_offline]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PhotoMeta"
+                  local_offline:
+                    type: boolean
+                    description: 本地照片服务器是否不可达
+                  hint:
+                    type: string
+                    description: local_offline=true 时给人看的说明
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /v1/ai/photos/{photo_id}/file:
+    get:
+      tags: [photos]
+      summary: 取图（缩略图或原图）
+      description: |
+        服务端代理转发，**不把本地服务器的 URL/账号下发给客户端**。
+
+        授权要求：调用方必须对这张照片所属的棚有权限，且 `size=full` 时需要额外校验
+        （原图更敏感，建议单独授权或记录审计）。
+      parameters:
+        - name: photo_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: size
+          in: query
+          schema:
+            type: string
+            enum: [thumb, full]
+            default: thumb
+      responses:
+        "200":
+          description: 图片二进制
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          description: 本地照片服务器不可达（不是"照片不存在"）
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        服务级只读凭据，由 V2 窗口下发，只注入 AI 服务端环境变量。
+        **不得**进入 Android、浏览器、日志、Git、任务报告。
+
+  parameters:
+    GreenhouseId:
+      name: greenhouse_id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: 温室平台棚 ID（UUID）。服务端必须校验调用方对该 ID 的权限。
+
+  responses:
+    Unauthorized:
+      description: 未认证
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: 无权访问该棚。**与 404 共用同一响应体，不暴露棚是否存在**
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: 不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+
+    MetricKey:
+      type: string
+      enum:
+        - air_temperature
+        - air_humidity
+        - soil_moisture
+        - soil_temperature
+        - soil_ec
+        - soil_ph
+        - light_intensity
+        - co2_level
+      description: |
+        指标白名单。映射自温室端 `Telemetry` 表实际列名：
+
+        | 契约 key | 温室端列 | 单位 |
+        |---|---|---|
+        | air_temperature | temperature | °C |
+        | air_humidity | humidity | % |
+        | soil_moisture | soil_moisture | % |
+        | soil_temperature | soil_temperature | °C |
+        | soil_ec | soil_ec | mS/cm |
+        | soil_ph | ph_value | pH |
+        | light_intensity | light_intensity | lux |
+        | co2_level | co2_level | ppm |
+
+        `soil_nitrogen/phosphorus/potassium` 暂不进白名单（AI 问答用不到，少传少风险）。
+
+    GreenhouseBrief:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        location:
+          type: string
+          nullable: true
+        crop_type:
+          type: string
+          nullable: true
+        is_active:
+          type: boolean
+
+    Reading:
+      type: object
+      required: [metric, value]
+      properties:
+        metric:
+          $ref: "#/components/schemas/MetricKey"
+        value:
+          type: number
+          nullable: true
+          description: null 表示该时刻无有效读数，**不得用 0 代替**
+        unit:
+          type: string
+        quality:
+          type: string
+          enum: [ok, suspect, missing]
+          description: |
+            ok = 有值且时间可信
+            suspect = 有值但时间可疑（time_quality=0）
+            missing = 无值
+
+    GreenhouseSummary:
+      type: object
+      required: [greenhouse_id, readings, received_at, data_status]
+      properties:
+        greenhouse_id:
+          type: string
+        greenhouse_name:
+          type: string
+        readings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reading"
+        received_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 平台收到该批数据的时间
+        sampled_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            设备采样时间。**null 时前端必须显示"采样时间未知"**，
+            不得用 received_at 顶替——两者可能相差几小时。
+        time_quality:
+          type: integer
+          enum: [0, 1]
+          description: 0=无可信采样时间，1=有
+        data_status:
+          type: string
+          enum: [fresh, stale, offline, no_data]
+          description: |
+            fresh   = 在新鲜度阈值内
+            stale   = 超过 stale 阈值但未到 offline
+            offline = 超过 offline 阈值
+            no_data = 从未有过数据
+        stale_after_seconds:
+          type: integer
+          description: 本次判定使用的阈值，让前端能解释"为什么说它过期"
+
+    SeriesPoint:
+      type: object
+      required: [t]
+      properties:
+        t:
+          type: string
+          format: date-time
+          description: 该点的时间。有 sampled_at 用 sampled_at，否则用 received_at
+        sampled_at:
+          type: string
+          format: date-time
+          nullable: true
+        values:
+          type: object
+          additionalProperties:
+            type: number
+            nullable: true
+          description: metric → value。缺失的 metric 不出现该 key
+
+    SeriesResponse:
+      type: object
+      required: [greenhouse_id, metrics, points, gaps]
+      properties:
+        greenhouse_id:
+          type: string
+        metrics:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricKey"
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeriesPoint"
+        gaps:
+          type: array
+          description: |
+            显式缺口。前端折线图必须在此断开，否则"断了两小时"会被看成"一直平稳"。
+          items:
+            type: object
+            required: [from, to]
+            properties:
+              from:
+                type: string
+                format: date-time
+              to:
+                type: string
+                format: date-time
+              reason:
+                type: string
+                enum: [no_data, device_offline, unknown]
+        gap_threshold_seconds:
+          type: integer
+          description: 判定缺口用的间隔阈值
+        downsampled:
+          type: boolean
+          description: 是否因 max_points 做了降采样
+        units:
+          type: object
+          additionalProperties:
+            type: string
+
+    AlarmBrief:
+      type: object
+      required: [id, level, message, raised_at]
+      properties:
+        id:
+          type: string
+        level:
+          type: string
+          enum: [info, warning, critical]
+        message:
+          type: string
+        raised_at:
+          type: string
+          format: date-time
+        cleared_at:
+          type: string
+          format: date-time
+          nullable: true
+        greenhouse_id:
+          type: string
+        device_id:
+          type: string
+          nullable: true
+
+    PhotoMeta:
+      type: object
+      required: [id, greenhouse_id, captured_at]
+      properties:
+        id:
+          type: string
+        greenhouse_id:
+          type: string
+        device_id:
+          type: string
+          nullable: true
+        captured_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 拍摄时间，未知为 null
+        received_at:
+          type: string
+          format: date-time
+          nullable: true
+        source:
+          type: string
+          enum: [camera, robot, upload]
+        available:
+          type: boolean
+          description: 原图当前是否可取（本地服务器在线且文件在）
+        thumb_available:
+          type: boolean
+        width:
+          type: integer
+          nullable: true
+        height:
+          type: integer
+          nullable: true

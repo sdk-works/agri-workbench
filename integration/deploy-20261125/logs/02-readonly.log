@@ -1,0 +1,396 @@
+TAP version 13
+# (node:28012) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 未配上游时 /greenhouse-status 报未接入且列出缺什么
+ok 1 - 未配上游时 /greenhouse-status 报未接入且列出缺什么
+  ---
+  duration_ms: 6118.9641
+  type: 'test'
+  ...
+# Subtest: 未配上游时 /greenhouses 返回 503，不是空数组
+ok 2 - 未配上游时 /greenhouses 返回 503，不是空数组
+  ---
+  duration_ms: 4129.3002
+  type: 'test'
+  ...
+# Subtest: 未登录访问温室接口返回 401
+ok 3 - 未登录访问温室接口返回 401
+  ---
+  duration_ms: 6.3267
+  type: 'test'
+  ...
+# Subtest: 普通用户未授权任何棚时列表为空（不是 403，是确实没有）
+ok 4 - 普通用户未授权任何棚时列表为空（不是 403，是确实没有）
+  ---
+  duration_ms: 627.6712
+  type: 'test'
+  ...
+# Subtest: 授权后能看到对应棚
+ok 5 - 授权后能看到对应棚
+  ---
+  duration_ms: 1178.6672
+  type: 'test'
+  ...
+# Subtest: **只给棚授权、没绑身份时读不到任何棚**（身份映射真的生效）
+ok 6 - **只给棚授权、没绑身份时读不到任何棚**（身份映射真的生效）
+  ---
+  duration_ms: 1313.399
+  type: 'test'
+  ...
+# Subtest: 身份已过期时读不到，提示重新绑定
+ok 7 - 身份已过期时读不到，提示重新绑定
+  ---
+  duration_ms: 1486.5805
+  type: 'test'
+  ...
+# Subtest: 身份绑定的棚范围与管理员授权取交集（更严的一边生效）
+ok 8 - 身份绑定的棚范围与管理员授权取交集（更严的一边生效）
+  ---
+  duration_ms: 1760.2582
+  type: 'test'
+  ...
+# Subtest: 跨棚访问返回 403
+ok 9 - 跨棚访问返回 403
+  ---
+  duration_ms: 881.526
+  type: 'test'
+  ...
+# Subtest: 手改 greenhouse ID 不能绕过授权
+ok 10 - 手改 greenhouse ID 不能绕过授权
+  ---
+  duration_ms: 1158.1106
+  type: 'test'
+  ...
+# Subtest: 撤销授权后立即失效
+ok 11 - 撤销授权后立即失效
+  ---
+  duration_ms: 1813.7573
+  type: 'test'
+  ...
+# Subtest: 重复授权返回 duplicate 且不产生第二条记录
+ok 12 - 重复授权返回 duplicate 且不产生第二条记录
+  ---
+  duration_ms: 754.8059
+  type: 'test'
+  ...
+# Subtest: 非管理员不能分配棚权限
+ok 13 - 非管理员不能分配棚权限
+  ---
+  duration_ms: 726.3544
+  type: 'test'
+  ...
+# Subtest: 不给用户令牌时拒绝建立关联（不能只填 ID）
+ok 14 - 不给用户令牌时拒绝建立关联（不能只填 ID）
+  ---
+  duration_ms: 556.4865
+  type: 'test'
+  ...
+# Subtest: **自证式 verified_subject 不再被接受**（原漏洞）
+ok 15 - **自证式 verified_subject 不再被接受**（原漏洞）
+  ---
+  duration_ms: 677.19
+  type: 'test'
+  ...
+# Subtest: 用户令牌无效时拒绝（上游返回 401）
+ok 16 - 用户令牌无效时拒绝（上游返回 401）
+  ---
+  duration_ms: 849.7381
+  type: 'test'
+  ...
+# Subtest: 上游用用户令牌确认身份后建立关联成功
+ok 17 - 上游用用户令牌确认身份后建立关联成功
+  ---
+  duration_ms: 1054.7174
+  type: 'test'
+  ...
+# Subtest: 服务令牌不能冒充用户令牌
+ok 18 - 服务令牌不能冒充用户令牌
+  ---
+  duration_ms: 819.0045
+  type: 'test'
+  ...
+# Subtest: 同一温室账号不能绑到两个 AI 账号
+ok 19 - 同一温室账号不能绑到两个 AI 账号
+  ---
+  duration_ms: 1943.7009
+  type: 'test'
+  ...
+# Subtest: 解除关联后身份查不到
+ok 20 - 解除关联后身份查不到
+  ---
+  duration_ms: 1574.438
+  type: 'test'
+  ...
+# Subtest: 摘要带出采样时间与数据状态
+ok 21 - 摘要带出采样时间与数据状态
+  ---
+  duration_ms: 4.872
+  type: 'test'
+  ...
+# Subtest: 缺失指标列在 missing 里，不当 0
+ok 22 - 缺失指标列在 missing 里，不当 0
+  ---
+  duration_ms: 4.5196
+  type: 'test'
+  ...
+# Subtest: 历史序列的缺口被显式标出
+ok 23 - 历史序列的缺口被显式标出
+  ---
+  duration_ms: 3.6605
+  type: 'test'
+  ...
+# Subtest: 序列缺 from/to 时报 400
+ok 24 - 序列缺 from/to 时报 400
+  ---
+  duration_ms: 2.2494
+  type: 'test'
+  ...
+# Subtest: 序列时间范围超限时报 400
+ok 25 - 序列时间范围超限时报 400
+  ---
+  duration_ms: 2.5063
+  type: 'test'
+  ...
+# Subtest: 不在白名单的指标被拒绝
+ok 26 - 不在白名单的指标被拒绝
+  ---
+  duration_ms: 3.7202
+  type: 'test'
+  ...
+# Subtest: 上游字段对不上时报 502，不是显示没数据
+ok 27 - 上游字段对不上时报 502，不是显示没数据
+  ---
+  duration_ms: 2.8696
+  type: 'test'
+  ...
+# Subtest: 上游超时返回 504
+ok 28 - 上游超时返回 504
+  ---
+  duration_ms: 307.3261
+  type: 'test'
+  ...
+# Subtest: 上游 401 时提示凭据问题，不说没数据
+ok 29 - 上游 401 时提示凭据问题，不说没数据
+  ---
+  duration_ms: 2.4596
+  type: 'test'
+  ...
+# Subtest: 照片列表带签名链接，不含上游地址
+ok 30 - 照片列表带签名链接，不含上游地址
+  ---
+  duration_ms: 5.0019
+  type: 'test'
+  ...
+# Subtest: 照片令牌跨棚篡改被拒绝
+ok 31 - 照片令牌跨棚篡改被拒绝
+  ---
+  duration_ms: 1282.1342
+  type: 'test'
+  ...
+# Subtest: 照片令牌被改动后验签失败
+ok 32 - 照片令牌被改动后验签失败
+  ---
+  duration_ms: 3.3572
+  type: 'test'
+  ...
+# Subtest: 照片令牌过期后被拒绝
+ok 33 - 照片令牌过期后被拒绝
+  ---
+  duration_ms: 2.3165
+  type: 'test'
+  ...
+# Subtest: 本地照片服务器离线时明确标记
+ok 34 - 本地照片服务器离线时明确标记
+  ---
+  duration_ms: 2.4622
+  type: 'test'
+  ...
+# Subtest: 任何响应都不含上游 token
+ok 35 - 任何响应都不含上游 token
+  ---
+  duration_ms: 8.8439
+  type: 'test'
+  ...
+# Subtest: 状态接口只报 token 是否存在，不回显内容
+ok 36 - 状态接口只报 token 是否存在，不回显内容
+  ---
+  duration_ms: 2.4724
+  type: 'test'
+  ...
+# Subtest: 温室路径下不存在任何写接口
+ok 37 - 温室路径下不存在任何写接口
+  ---
+  duration_ms: 10.7818
+  type: 'test'
+  ...
+# Subtest: 一个棚的上游失败不影响其他棚显示
+ok 38 - 一个棚的上游失败不影响其他棚显示
+  ---
+  duration_ms: 3.8461
+  type: 'test'
+  ...
+# Subtest: 上下文预览列出会发什么、不会发什么
+ok 39 - 上下文预览列出会发什么、不会发什么
+  ---
+  duration_ms: 4.2713
+  type: 'test'
+  ...
+# Subtest: 提交问题时带 greenhouse_id，数据进入 system_prompt
+ok 40 - 提交问题时带 greenhouse_id，数据进入 system_prompt
+  ---
+  duration_ms: 316.5823
+  type: 'test'
+  ...
+# Subtest: 不带 greenhouse_id 时 prompt 里没有温室段
+ok 41 - 不带 greenhouse_id 时 prompt 里没有温室段
+  ---
+  duration_ms: 1121.2109
+  type: 'test'
+  ...
+# Subtest: 无权限的 greenhouse_id 被拒绝，不会静默忽略
+ok 42 - 无权限的 greenhouse_id 被拒绝，不会静默忽略
+  ---
+  duration_ms: 768.701
+  type: 'test'
+  ...
+# Subtest: **客户端传的数值不被信任**：只认 greenhouse_id，服务端重新取数
+ok 43 - **客户端传的数值不被信任**：只认 greenhouse_id，服务端重新取数
+  ---
+  duration_ms: 1474.5597
+  type: 'test'
+  ...
+# Subtest: 上游异常时提交失败，不静默降级成'无温室数据'
+ok 44 - 上游异常时提交失败，不静默降级成'无温室数据'
+  ---
+  duration_ms: 1622.1276
+  type: 'test'
+  ...
+# Subtest: status 的 live 表示实测可用，不是配置存在
+ok 45 - status 的 live 表示实测可用，不是配置存在
+  ---
+  duration_ms: 4.5862
+  type: 'test'
+  ...
+# Subtest: 上游连不上时 state=unreachable 且 live=false
+ok 46 - 上游连不上时 state=unreachable 且 live=false
+  ---
+  duration_ms: 5.3094
+  type: 'test'
+  ...
+# Subtest: 跨租户不能撤销别家的授权记录
+ok 47 - 跨租户不能撤销别家的授权记录
+  ---
+  duration_ms: 2627.7671
+  type: 'test'
+  ...
+# Subtest: 跨租户看不到别家的授权列表
+ok 48 - 跨租户看不到别家的授权列表
+  ---
+  duration_ms: 1621.0769
+  type: 'test'
+  ...
+# Subtest: 跨租户不能给别家用户授权
+ok 49 - 跨租户不能给别家用户授权
+  ---
+  duration_ms: 2086.2691
+  type: 'test'
+  ...
+# Subtest: 照片令牌带租户，跨租户不能复用
+ok 50 - 照片令牌带租户，跨租户不能复用
+  ---
+  duration_ms: 0.6988
+  type: 'test'
+  ...
+# Subtest: 预览返回数据指纹
+ok 51 - 预览返回数据指纹
+  ---
+  duration_ms: 5.1224
+  type: 'test'
+  ...
+# Subtest: 指纹随数据变化——上游每次给新采样时间，指纹就不同
+ok 52 - 指纹随数据变化——上游每次给新采样时间，指纹就不同
+  ---
+  duration_ms: 7.5009
+  type: 'test'
+  ...
+# Subtest: 指纹只由数据内容决定，与取数时刻无关
+ok 53 - 指纹只由数据内容决定，与取数时刻无关
+  ---
+  duration_ms: 1.0507
+  type: 'test'
+  ...
+# Subtest: 指纹不同时标注「提交时重新读取」，并写进 prompt
+ok 54 - 指纹不同时标注「提交时重新读取」，并写进 prompt
+  ---
+  duration_ms: 1303.2658
+  type: 'test'
+  ...
+# Subtest: 指纹一致时不标注版本变化
+ok 55 - 指纹一致时不标注版本变化
+  ---
+  duration_ms: 1654.8416
+  type: 'test'
+  ...
+# Subtest: 不带指纹时不误报版本变化
+ok 56 - 不带指纹时不误报版本变化
+  ---
+  duration_ms: 2136.1743
+  type: 'test'
+  ...
+# Subtest: 上游返回 scope_complete=false 时字段被保留（不丢成 undefined）
+ok 57 - 上游返回 scope_complete=false 时字段被保留（不丢成 undefined）
+  ---
+  duration_ms: 1012.7539
+  type: 'test'
+  ...
+# Subtest: **scope_complete=false + 空列表时，用户仍能按管理员授权看到棚**
+ok 58 - **scope_complete=false + 空列表时，用户仍能按管理员授权看到棚**
+  ---
+  duration_ms: 1611.9754
+  type: 'test'
+  ...
+# Subtest: 上游返回 scope_complete=true + 空列表时，确实是没棚（不越权放行）
+ok 59 - 上游返回 scope_complete=true + 空列表时，确实是没棚（不越权放行）
+  ---
+  duration_ms: 1354.7986
+  type: 'test'
+  ...
+# Subtest: 适配层对 scope_complete 缺失返回 undefined，不伪造默认值
+ok 60 - 适配层对 scope_complete 缺失返回 undefined，不伪造默认值
+  ---
+  duration_ms: 0.7245
+  type: 'test'
+  ...
+# Subtest: **上游漏传 scope_complete 时，绑定成功但读取被拒**
+ok 61 - **上游漏传 scope_complete 时，绑定成功但读取被拒**
+  ---
+  duration_ms: 1685.1863
+  type: 'test'
+  ...
+# Subtest: **缺字段时单棚接口返回 502**（契约违规不是权限问题）
+ok 62 - **缺字段时单棚接口返回 502**（契约违规不是权限问题）
+  ---
+  duration_ms: 1396.5555
+  type: 'test'
+  ...
+# Subtest: **缺字段时连管理员也拒绝**（不猜）
+ok 63 - **缺字段时连管理员也拒绝**（不猜）
+  ---
+  duration_ms: 329.0107
+  type: 'test'
+  ...
+# Subtest: 上游明确 false 时退回 AI 授权表（唯一允许退回的情形）
+ok 64 - 上游明确 false 时退回 AI 授权表（唯一允许退回的情形）
+  ---
+  duration_ms: 1315.6754
+  type: 'test'
+  ...
+1..64
+# tests 64
+# suites 0
+# pass 64
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 80940.123

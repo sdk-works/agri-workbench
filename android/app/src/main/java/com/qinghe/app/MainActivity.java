@@ -64,6 +64,21 @@ public class MainActivity extends Activity {
     private static final String TAG = "QingHeApp";
     private static final String HOME_URL = "http://42.193.104.148:8080/";
     private static final String HOME_HOST = "42.193.104.148";
+    /**
+     * 站内域名白名单。
+     *
+     * 为什么需要：工作空间切换要从 AI 跳到温室平台（iot.jyaigreenhouse.com）。
+     * 原来只认 IP 直连的 HOME_HOST，跳域名会被判为外部链接、弹到系统浏览器，
+     * 用户就离开了 App。加入这两个域名后，跳转留在 WebView 内。
+     *
+     * 安全前提：这两个域名都由我们控制且为 HTTPS。加入白名单等于给它们
+     * 与主站同等的 WebView 信任（可访问 Cookie、可执行 JS），所以不能随便加第三方域。
+     */
+    private static final String[] IN_APP_HOSTS = {
+            HOME_HOST,
+            "ai.jyaigreenhouse.com",
+            "iot.jyaigreenhouse.com",
+    };
     private static final String UPDATE_URL = "http://42.193.104.148/apk/agri-android.json";
     private static final int FILE_CHOOSER_RESULT_CODE = 100;
     private static final int MIC_PERMISSION_CODE = 200;
@@ -128,10 +143,7 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 if (url == null) return false;
                 // 站内页面留在 WebView，外部链接交给系统浏览器
-                if (url.startsWith("http://" + HOME_HOST)
-                        || url.startsWith("https://" + HOME_HOST)
-                        || url.startsWith("http://qinghe.local")
-                        || url.startsWith("about:")) {
+                if (isInAppUrl(url)) {
                     view.loadUrl(url);
                     return true;
                 }
@@ -871,6 +883,27 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /**
+     * 判断是否留在 WebView 内打开。
+     *
+     * 用 Uri.parse 取 host 做**精确匹配**，不用字符串前缀：
+     * 前缀匹配下 "https://ai.jyaigreenhouse.com.evil.com" 会被误判为站内，
+     * 等于把任意域名放进 WebView。
+     */
+    private boolean isInAppUrl(String url) {
+        if (url.startsWith("about:")) return true;
+        Uri u = Uri.parse(url);
+        String scheme = u.getScheme();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+        String host = u.getHost();
+        if (host == null) return false;
+        if ("qinghe.local".equals(host)) return true;
+        for (String h : IN_APP_HOSTS) {
+            if (h.equals(host)) return true;
+        }
+        return false;
     }
 
     @Override

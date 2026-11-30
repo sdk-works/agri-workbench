@@ -1,3 +1,5 @@
+import { createUnifiedIdentity } from "./unified-identity.mjs";
+import { createUnifiedGreenhouseReader } from "./unified-greenhouse.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,6 +8,8 @@ import { Store } from "./store.mjs";
 import { openRepository } from "./repository.mjs";
 import { createGateway } from "./model-gateway.mjs";
 import { createWorkspace } from "./workspace.mjs";
+import { createGreenhouseReader } from "./greenhouse-readonly.mjs";
+import { createUpstreamProvider, upstreamStatus } from "./greenhouse-upstream.mjs";
 import { createImageServer } from "./image-server.mjs";
 import { createVoice } from "./voice.mjs";
 import { loadEnv } from "./env.mjs";
@@ -53,7 +57,29 @@ const gateway = createGateway(
     },
   },
 );
-const imageServer = createImageServer({ repo, env, json, readBody });
+const unifiedIdentity = createUnifiedIdentity({repo,env});
+const imageServer = createImageServer({ repo, env, json, readBody, externalIdentity: unifiedIdentity });
+// 温室只读上游装配。
+// 只有 GREENHOUSE_UPSTREAM_BASE 与 GREENHOUSE_UPSTREAM_TOKEN 都配了才创建 provider；
+// 缺任何一项就传 null，让 /greenhouses 明确返回 503（页面显示"尚未接通"），
+// 而不是返回空数组假装"你没有棚"。
+const greenhouseProvider = (() => {
+  if (unifiedIdentity.enabled) {
+    console.log('[greenhouse] 统一平台模式：使用当前账号权限读取温室数据');
+    return null;
+  }
+  const st = upstreamStatus(env);
+  if (!st.configured) {
+    console.log(
+      `[greenhouse] 未接入上游：缺 ${st.missing.join("、")}；/api/v2/greenhouses 将返回 503`,
+    );
+    return null;
+  }
+  console.log("[greenhouse] 上游只读接口已配置（只读，无设备控制能力）");
+  return createUpstreamProvider(env);
+})();
+const greenhouseReader = unifiedIdentity.enabled ? createUnifiedGreenhouseReader({identity:unifiedIdentity,env}) : createGreenhouseReader({ repo, env, provider: greenhouseProvider });
+
 const workspace = createWorkspace({
   repo,
   gateway,
@@ -63,6 +89,9 @@ const workspace = createWorkspace({
   legacyStore,
   secureCookies: env.COOKIE_SECURE === "true",
   createImageTask: imageServer.createTask,
+  greenhouseReader,
+  externalIdentity: unifiedIdentity,
+  env,
   limits: {
     activeGen: Number(env.ACTIVE_GEN_CONCURRENCY || 2),
     activePerUser: Number(env.ACTIVE_PER_USER || 1),
@@ -95,6 +124,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 415, { error: "需要 application/json" });
     if (req.method === "GET" && url.pathname === "/api/v1/health")
       return json(res, 200, { ok: true, version: "0.4.0", storage: repo.type });
+    if (unifiedIdentity.enabled && url.pathname.startsWith("/api/v2/")) await unifiedIdentity.authorize(req,url);
     if (await voice.handle(req, res, url)) return;
     if (await imageServer.handle(req, res, url)) return;
     if (await workspace.handle(req, res, url)) return;

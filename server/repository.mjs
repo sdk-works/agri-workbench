@@ -6,6 +6,7 @@ import pg from "pg";
 // One indexed table per lifecycle. JSON bodies are versioned; credentials never enter exports.
 export const kinds = [
   "users",
+  "roles",
   "sessions",
   "conversations",
   "turns",
@@ -31,6 +32,11 @@ export const kinds = [
   "entries",
   // 会话图片：先上传拿 image_id，再随语音轮提交；按 tenant/owner 隔离
   "voice_images",
+  // 温室只读接入。两张表都只影响"能看什么"，不含任何设备控制语义。
+  // greenhouse_identities：AI 用户 ↔ 温室用户 的关联（必须经上游验证，不许手填）
+  // greenhouse_grants：AI 用户 → 棚 的逐棚授权
+  "greenhouse_identities",
+  "greenhouse_grants",
 ];
 export async function openRepository({ filename, databaseUrl }) {
   const pool = databaseUrl
@@ -50,13 +56,23 @@ export async function openRepository({ filename, databaseUrl }) {
     pool
       ? client.query(sql, args)
       : sqlite.prepare(sql.replace(/\$\d+/g, "?")).run(...args);
-  for (const kind of kinds) {
-    await execute(
-      `CREATE TABLE IF NOT EXISTS wb_${kind} (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, owner TEXT NOT NULL, domain TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, body TEXT NOT NULL)`,
-    );
-    await execute(
-      `CREATE INDEX IF NOT EXISTS wb_${kind}_scope ON wb_${kind}(tenant,owner,domain,status)`,
-    );
+  // 建表包在一个事务里。SQLite 是 synchronous=FULL，每条 DDL 单独提交都要 fsync，
+  // 30 多张表 × 2 条语句会拖到二十几秒（实测），而 DDL 不需要逐条持久化语义。
+  // 一次事务既快又不改变任何一致性保证。
+  if (sqlite) sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    for (const kind of kinds) {
+      await execute(
+        `CREATE TABLE IF NOT EXISTS wb_${kind} (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, owner TEXT NOT NULL, domain TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, body TEXT NOT NULL)`,
+      );
+      await execute(
+        `CREATE INDEX IF NOT EXISTS wb_${kind}_scope ON wb_${kind}(tenant,owner,domain,status)`,
+      );
+    }
+    if (sqlite) sqlite.exec("COMMIT");
+  } catch (e) {
+    if (sqlite) sqlite.exec("ROLLBACK");
+    throw e;
   }
   function api(client) {
     const table = (k) => {
@@ -64,12 +80,27 @@ export async function openRepository({ filename, databaseUrl }) {
       return `wb_${k}`;
     };
     return {
-      async get(k, id) {
-        const rows = await query(
-          `SELECT body FROM ${table(k)} WHERE id=$1`,
-          [id],
-          client,
-        );
+      /**
+       * 按 id 取一条记录。
+       *
+       * **多租户下必须传 tenant**：只按 id 查会让 A 租户拿到 B 租户的记录
+       * （只要猜到/拿到 id）。传 tenant 后查询带上租户条件，跨租户返回 null。
+       *
+       * 为什么保留"不传 tenant"的能力：有些调用是内部的、id 来自可信上下文
+       * （如刚创建的记录）。但凡是 **id 来自请求参数** 的地方都必须传。
+       */
+      async get(k, id, tenant) {
+        const rows = tenant
+          ? await query(
+              `SELECT body FROM ${table(k)} WHERE id=$1 AND tenant=$2`,
+              [id, tenant],
+              client,
+            )
+          : await query(
+              `SELECT body FROM ${table(k)} WHERE id=$1`,
+              [id],
+              client,
+            );
         return rows[0] ? JSON.parse(rows[0].body) : null;
       },
       async list(k, filters = {}) {
