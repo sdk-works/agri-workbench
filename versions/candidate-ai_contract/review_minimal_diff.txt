@@ -1,0 +1,277 @@
+diff -ruN work/ai-contract-r1/server/greenhouse-contract.mjs work/review-ai-r1/server/greenhouse-contract.mjs
+--- work/ai-contract-r1/server/greenhouse-contract.mjs	2026-12-26 10:00:27.532418348 +0800
++++ work/review-ai-r1/server/greenhouse-contract.mjs	2026-12-26 10:52:55.735265835 +0800
+@@ -145,6 +145,8 @@
+     sampled_at,
+     // 估算时间只作展示依据，绝不写入 sampled_at、也不参与新鲜度判定
+     estimated_at: iso(src.estimated_at),
++    // 采集是否无效：底层保留真实依据，供 prompt 分级判定，不能因值相同而被忽略
++    collection_invalid: src.collection_invalid === true,
+     time_quality,
+     data_status: fresh.status,
+     age_seconds: fresh.age_seconds,
+@@ -332,10 +334,15 @@
+     .join(",");
+   // 字段之间用 \u0000 分隔而不是普通分隔符：
+   // 否则 "a|b" 与 "a" + "|b" 这类拼接歧义可能让不同内容算出相同输入。
++  // 可信度依据（估算时间/时间质量/采集无效）同样属于"这一份数据"的版本身份：
++  // 只读数相同但可信状态变化时，预览与提交也必须判定为版本变化。
+   const basis = [
+     s.sampled_at || "",
+     s.received_at || "",
+     s.data_status || "",
++    s.estimated_at || "",
++    s.time_quality === undefined || s.time_quality === null ? "" : String(s.time_quality),
++    s.collection_invalid === true ? "1" : "0",
+     readings,
+   ].join("\u0000");
+   const hex = createHash("sha256").update(basis, "utf8").digest("hex");
+@@ -382,15 +389,22 @@
+   // （可能为断网补传/估算），不得让模型把历史样本当成实时状态。
+   if (s.time_quality === 0) {
+     lines.push('时间依据：不可信（可能为断网补传或估算），本摘要不代表设备当前实时状态。');
++    if (s.estimated_at) {
++      lines.push(`估算时间：${readable(s.estimated_at)}，估算时间不是设备采样时间，不得当作实时事实。`);
++    }
+   } else if (s.estimated_at) {
+     lines.push(`时间依据：含估算时间 ${readable(s.estimated_at)}，估算时间不是设备采样时间，不得当作实时事实。`);
+   } else if (s.sampled_at) {
+     lines.push('时间依据：设备采样时间可信。');
+   }
++  if (s.collection_invalid === true) {
++    lines.push('采集状态：本次采集无效（collection_invalid），读数不得作为当前实测。');
++  }
+ 
+   const notRealtime =
+     s.time_quality === 0 ||
+     s.collection_invalid === true ||
++    Boolean(s.estimated_at) ||
+     s.data_status !== "fresh";
+ 
+   const vals = (s.readings || [])
+diff -ruN work/ai-contract-r1/server/greenhouse-prompt.mjs work/review-ai-r1/server/greenhouse-prompt.mjs
+--- work/ai-contract-r1/server/greenhouse-prompt.mjs	2026-12-26 10:00:19.172400455 +0800
++++ work/review-ai-r1/server/greenhouse-prompt.mjs	2026-12-26 10:50:40.518954948 +0800
+@@ -8,10 +8,17 @@
+ 
+ export function isTrustedRealtimeContext(ghContext) {
+   if (!ghContext) return false;
++  // fail-closed：仅 fresh + 明确时间质量可信 + 非估算 + 采集有效 才可当实时事实。
++  // 缺 time_quality（字段丢失/旧上下文）不得默认可信——AI_CONTRACT_R1 曾因此漏判。
++  const tq = Number(ghContext.time_quality);
+   return (
+     ghContext.data_status === "fresh" &&
+-    ghContext.time_quality !== 0 &&
+-    ghContext.collection_invalid !== true
++    ghContext.time_quality !== null &&
++    ghContext.time_quality !== undefined &&
++    Number.isFinite(tq) &&
++    tq > 0 &&
++    ghContext.collection_invalid !== true &&
++    !ghContext.estimated_at
+   );
+ }
+ 
+@@ -39,7 +46,7 @@
+   const header = trusted
+     ? "【用户本次关联了温室实时数据】以下是该棚当前的实际读数，请把它当作现场事实来回答，" +
+       "但不要把它说成设备控制指令或长期规律。\n"
+-    : "【用户本次关联的温室数据不是实时事实】以下读数可能为补传、过期、估算或时间依据不可信的历史数据，" +
++    : "【用户本次关联的温室数据不是实时事实】以下读数可能为补传、过期、估算、采集无效或时间依据不可信的历史数据，" +
+       "不得当作当前现场实时读数或实时事实回答；必须说明数据状态与时间依据，" +
+       "也不要把它说成设备控制指令或长期规律。\n";
+   const status = ghContext.data_status || "unknown";
+diff -ruN work/ai-contract-r1/server/unified-greenhouse.mjs work/review-ai-r1/server/unified-greenhouse.mjs
+--- work/ai-contract-r1/server/unified-greenhouse.mjs	2026-12-26 10:02:16.764652290 +0800
++++ work/review-ai-r1/server/unified-greenhouse.mjs	2026-12-26 10:51:21.331048809 +0800
+@@ -57,6 +57,10 @@
+ export function createUnifiedGreenhouseReader({identity,env={}}) {
+   const LIMIT = summaryConcurrency(env);
+   const TIMEOUT_MS = identityTimeoutMs(env);
++  // 所有 identity.read 调用统一走超时包装，避免任一上游端点挂起拖死请求。
++  const readTimed = (u, path, label, opts) => withTimeout(
++    () => opts ? identity.read(u, path, opts) : identity.read(u, path),
++    TIMEOUT_MS, label);
+   const reader={
+     async status(){return {configured:true,live:true,state:'live',missing:[],
+       note:'使用当前平台账号，数据和棚区权限由统一平台实时校验。',probe:{ok:true}};},
+@@ -68,7 +72,7 @@
+       const listSeg = trace.startSegment('list_identity');
+       let data;
+       try {
+-        data = await withTimeout(() => identity.read(u, '/platform/greenhouses'), TIMEOUT_MS, '棚列表读取');
++        data = await readTimed(u, '/platform/greenhouses', '棚列表读取');
+         listSeg.done('ok');
+       } catch (e) {
+         listSeg.done(e?.code === 'timeout' ? 'timeout' : 'error', {error_code: e?.code || e?.status || 'error'});
+@@ -79,15 +83,17 @@
+ 
+       if(!withLatest){
+         // 兼容旧行为：轻量列表不请求任何摘要。
++        const elapsed_ms = Date.now()-t0;
+         return {items:baseItems,count:baseItems.length,live:true,blocked:null,
+           meta:{request_id,mode:'light',list_ms,summary_ms:0,upstream_calls:1,
+-            degraded:[],rejected:[],concurrency:LIMIT,elapsed_ms:Date.now()-t0,
+-            trace:trace.finish()}};
++            degraded:[],rejected:[],concurrency:LIMIT,elapsed_ms,
++            trace:trace.finish({total_ms:elapsed_ms})}};
+       }
+ 
+       const t1 = Date.now();
+-      // degraded = 真实读取失败（需降级/回退）；rejected = 身份越界或错挂（直接丢弃）
+-      const degraded = [];
++      // degraded = 最终仍失败的棚（回退成功后不算降级）；rejected = 身份越界或错挂（直接丢弃）
++      const batchFailures = [];
++      const fallbackErrors = [];
+       const rejected = [];
+       const summaries = new Map();
+ 
+@@ -101,9 +107,7 @@
+       let batchCallCount = 0;
+       try {
+         const ids = baseItems.map(i=>encodeURIComponent(i.id)).join(',');
+-        const batch = await withTimeout(
+-          () => identity.read(u,'/platform/greenhouses/summaries?ids='+ids),
+-          TIMEOUT_MS, '批量摘要读取');
++        const batch = await readTimed(u,'/platform/greenhouses/summaries?ids='+ids,'批量摘要读取');
+         batchCallCount++;
+         if (batch && Array.isArray(batch.items)) {
+           usedBatch = true;
+@@ -133,15 +137,15 @@
+               summaries.set(gid, {
+                 ...normalizeSummary({...raw, greenhouse_name: raw.name}),
+                 source_note: raw.source_note,
+-                collection_invalid: raw.collection_invalid,
++                collection_invalid: raw.collection_invalid === true,
+               });
+             } else if (entry.greenhouse_id) {
+-              degraded.push({greenhouse_id: gid, status: entry.status || 502,
++              batchFailures.push({greenhouse_id: gid, status: entry.status || 502,
+                 detail: entry.detail || '批量摘要单项失败'});
+             }
+           }
+         }
+-        batchSeg.done('ok');
++        batchSeg.done(usedBatch && (batchFailures.length || rejected.length) ? 'partial' : 'ok');
+       } catch(e) {
+         // 批量接口不可用/超时：回退逐棚有界并发，显式标注超时与错误码
+         if (batchCallCount === 0) batchCallCount++;
+@@ -154,16 +158,25 @@
+       const fallbackSeg = trace.startSegment('fallback_summary', {calls: missing.length});
+       if (missing.length) {
+         const {results, errors} = await boundedMap(missing, LIMIT,
+-          async (it)=> await withTimeout(
+-            () => reader.summary(u, it.id), TIMEOUT_MS, '单棚摘要读取'));
++          async (it)=> await reader.summary(u, it.id));
+         for (const [id, s] of results) summaries.set(id, s);
+-        for (const [id, e] of errors) degraded.push({greenhouse_id:id, status:(e&&e.status)||502,
++        for (const [id, e] of errors) fallbackErrors.push({greenhouse_id:id, status:(e&&e.status)||502,
+           detail:(e&&e.message)||'摘要读取失败'});
+       }
+-      fallbackSeg.done(missing.length ? (degraded.length ? 'partial' : 'ok') : 'skipped',
++      fallbackSeg.done(
++        !missing.length ? 'skipped' : fallbackErrors.length ? 'partial' : 'ok',
+         {calls: missing.length});
+       const summary_ms = Date.now()-t1;
+ 
++      // 最终仍无摘要的棚才计入 degraded；回退已恢复的棚不误报降级。
++      const degraded = baseItems.filter(i=>!summaries.has(i.id)).map(i => {
++        const fe = fallbackErrors.find(x=>x.greenhouse_id===i.id);
++        if (fe) return fe;
++        const bf = batchFailures.find(x=>x.greenhouse_id===i.id);
++        if (bf) return bf;
++        return {greenhouse_id: i.id, status: 502, detail: '摘要读取失败'};
++      });
++
+       const items = baseItems.map(i => {
+         const s = summaries.get(i.id);
+         if (s) return {...i, summary: s, summary_status: 200};
+@@ -177,38 +190,39 @@
+       const degradedIds = [...new Set(degraded.map(d=>d.greenhouse_id))];
+       const rejectedIds = [...new Set(rejected.map(d=>d.greenhouse_id))];
+       const fallbackCalls = missing.length;
++      const elapsed_ms = Date.now()-t0;
+       const meta = {request_id, mode: usedBatch ? (fallbackCalls ? 'batch+fallback' : 'batch') : 'fallback',
+         list_ms, summary_ms,
+         // upstream_calls 口径：列表 1 次 + 批量摘要 1 次（若走批量）+ 回退逐棚 N 次
+         upstream_calls: 1 + batchCallCount + fallbackCalls,
+         degraded: degradedIds, rejected: rejectedIds,
+         degraded_details: degraded, rejected_details: rejected,
+-        concurrency: LIMIT, elapsed_ms: Date.now()-t0,
+-        trace: trace.finish()};
++        concurrency: LIMIT, elapsed_ms,
++        trace: trace.finish({total_ms: elapsed_ms})};
+       // 观测日志：仅计数与耗时，无凭据、无用户问题正文、无遥测值。
+       try { console.log(JSON.stringify({event:'greenhouse_list', ...meta, items: items.length})); } catch {}
+       return {items,count:items.length,live:true,blocked:null,meta};
+     },
+     async summary(u,id) {
+-      const d=await withTimeout(() => identity.read(u,'/platform/greenhouses/'+encodeURIComponent(id)+'/summary'), TIMEOUT_MS, '单棚摘要读取');
++      const d=await readTimed(u,'/platform/greenhouses/'+encodeURIComponent(id)+'/summary','单棚摘要读取');
+       if(d.greenhouse_id!==id) throw Object.assign(Error('棚区数据不匹配'),{status:502});
+       return {...normalizeSummary({...d,greenhouse_name:d.name}),source_note:d.source_note,
+-        collection_invalid:d.collection_invalid};
++        collection_invalid:d.collection_invalid===true};
+     },
+     async series(u,id,metrics,range={}) {
+       const q=new URLSearchParams({metrics,from:range.from||'',to:range.to||''});
+-      const d=await withTimeout(() => identity.read(u,'/platform/greenhouses/'+encodeURIComponent(id)+'/series?'+q), TIMEOUT_MS, '历史序列读取');
++      const d=await readTimed(u,'/platform/greenhouses/'+encodeURIComponent(id)+'/series?'+q,'历史序列读取');
+       if(d.greenhouse_id!==id) throw Object.assign(Error('棚区数据不匹配'),{status:502});
+       return normalizeSeries(d);
+     },
+     async alarms(u,id) {
+       await reader.summary(u,id);
+-      return identity.read(u,'/alarms?greenhouse_id='+encodeURIComponent(id));
++      return readTimed(u,'/alarms?greenhouse_id='+encodeURIComponent(id),'告警读取');
+     },
+     async photos(u,id,opts={}) {
+       await reader.summary(u,id);
+       const q=new URLSearchParams({greenhouse_id:id,page_size:String(Math.min(50,Number(opts.limit)||24))});
+-      const d=await identity.read(u,'/photo-catalog?'+q);
++      const d=await readTimed(u,'/photo-catalog?'+q,'照片目录读取');
+       const rows=d.items||[];
+       return {items:rows.map(x=>normalizePhoto({...x,id:x.source+':'+x.id,greenhouse_id:id},
+         {sign:({photoId,greenhouseId,size})=>signPhotoToken({photoId,greenhouseId,size,tenant:u.tenant},env)})),
+@@ -220,8 +234,8 @@
+       await reader.summary(u,p.greenhouseId);
+       const [source,id]=p.photoId.split(':');
+       if(!['camera','robot'].includes(source)||!id) throw Object.assign(Error('照片编号无效'),{status:400});
+-      const file=await identity.read(u,'/photo-catalog/'+source+'/'+encodeURIComponent(id)+'/'+
+-        (p.size==='full'?'original':'thumbnail'),{binary:true});
++      const file=await readTimed(u,'/photo-catalog/'+source+'/'+encodeURIComponent(id)+'/'+
++        (p.size==='full'?'original':'thumbnail'),'照片文件读取',{binary:true});
+       return {...file,size:p.size};
+     },
+     async contextPreview(u,id) {
+diff -ruN work/ai-contract-r1/server/workspace.mjs work/review-ai-r1/server/workspace.mjs
+--- work/ai-contract-r1/server/workspace.mjs	2026-12-26 10:01:30.280552699 +0800
++++ work/review-ai-r1/server/workspace.mjs	2026-12-26 10:52:55.735265835 +0800
+@@ -1149,6 +1149,10 @@
+           data_status: preview.summary.data_status,
+           sampled_at: preview.summary.sampled_at,
+           received_at: preview.summary.received_at,
++          // 可信度依据必须随上下文进入 prompt：漏传会让 time_quality=0/采集无效被误判实时
++          time_quality: preview.summary.time_quality,
++          collection_invalid: preview.summary.collection_invalid === true,
++          estimated_at: preview.summary.estimated_at || null,
+           digest: preview.digest,
+           fetched_at: new Date().toISOString(),
+           // §C.4 分段计时：上下文取数耗时（含上游权限校验）
+@@ -1597,6 +1601,8 @@
+               : "disabled"
+             : "unavailable",
+       };
++      // 生成阶段结束（含全部失败/单路失败）统一落一次 trace，避免失败轮次无 trace
++      t.trace = aggregateTurnTrace(t);
+       await db.put("turns", t);
+       if (good === expected && expected >= 2 && judgeOn)
+         await enqueue(db, t, "judge");
+@@ -1890,6 +1896,7 @@
+                 ? "partial"
+                 : "failed";
+               t.judge = { status: "unavailable" };
++              t.trace = aggregateTurnTrace(t);
+             }
+             await db.put("turns", t);
+           }

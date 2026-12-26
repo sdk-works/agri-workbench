@@ -1,0 +1,752 @@
+[
+  {
+    "path": "ARCHIVE-INFO.json",
+    "bytes": 695,
+    "sha256": "f37697beac4917823c155e03066ea9e57078a291597ae09ec1eb21ca791cb1c4"
+  },
+  {
+    "path": "README-ARCHIVE.md",
+    "bytes": 593,
+    "sha256": "36028ef09829834d7bc4f1e4b4fdb1c9a137ba09e5ff0e8d8762ea38f9cf7ddc"
+  },
+  {
+    "path": "SOURCE-IDENTITY.json",
+    "bytes": 1085,
+    "sha256": "d61bee93c2a4f5e1319646ff3a89fb942b6ede725f7d7ff2779cb0fc0ee2a80a"
+  },
+  {
+    "path": "versions/ai-runtime/links.json",
+    "bytes": 155,
+    "sha256": "c331298095cdea5cfb980c9f3b5fff97b12d7f62f920a32cdf76863d59bb5df4"
+  },
+  {
+    "path": "versions/ai-runtime/production-links.json",
+    "bytes": 3180,
+    "sha256": "66818a3e7fcf721f04f0c6f7df93b647472976ac9c064ae0419c7a516eaa1bd8"
+  },
+  {
+    "path": "versions/ai-runtime/production-links.pre-admin.json",
+    "bytes": 3022,
+    "sha256": "ba2ceea6b70740f6cb1870d2227e08d8f9d2c6e91985f2655c9791c1804cfe76"
+  },
+  {
+    "path": "versions/ai-runtime/server/asset-schema.mjs",
+    "bytes": 8895,
+    "sha256": "bee818914266d476b885c840ec5970167ba8f29473cb9b7461f5dd292ce5b84b"
+  },
+  {
+    "path": "versions/ai-runtime/server/assets.mjs",
+    "bytes": 49612,
+    "sha256": "75f69b56e2d431aab839f0c824bb36b809e27b624213907fa6095d4fc97f90cf"
+  },
+  {
+    "path": "versions/ai-runtime/server/assets.test.mjs",
+    "bytes": 21604,
+    "sha256": "8163fec5051299383de058d5d5cfa863cfeb9560c6bfc15ed1959ff2028051f6"
+  },
+  {
+    "path": "versions/ai-runtime/server/backup-workspace.mjs",
+    "bytes": 2081,
+    "sha256": "fb1aa474b307c0dd24b903c8361afd06b809a6881ef63a50e1e52f2fce555242"
+  },
+  {
+    "path": "versions/ai-runtime/server/backup.mjs",
+    "bytes": 838,
+    "sha256": "e72e93830be60950d1c927a534a0d02ffc0cc04159eb867f78b6ba5d47e4dbd8"
+  },
+  {
+    "path": "versions/ai-runtime/server/concurrency.test.mjs",
+    "bytes": 9139,
+    "sha256": "a4c17c3ca79107f8c924b341b1a0a3b2b972d0596e3b86d8974c39de968d2497"
+  },
+  {
+    "path": "versions/ai-runtime/server/dept-domain-probe.mjs",
+    "bytes": 4735,
+    "sha256": "c6f60a49b52b7c6e9393bc60c1254e028de94ab2f0a44449969232fbcdd5b11b"
+  },
+  {
+    "path": "versions/ai-runtime/server/dept-probe.mjs",
+    "bytes": 8391,
+    "sha256": "d99ebcf11cd058eb5b5b51f45a308930790e77b00da8b761cff4626d9b8eea8d"
+  },
+  {
+    "path": "versions/ai-runtime/server/document-worker.mjs",
+    "bytes": 3213,
+    "sha256": "2675357669d1d21cad054bce5adebd626b9c22e0d0af66641dc68e77999326a3"
+  },
+  {
+    "path": "versions/ai-runtime/server/documents.mjs",
+    "bytes": 3642,
+    "sha256": "38b629401be60846ebd7a6e31315d0d300fca3aed209e4fa8982e3d4e010b9f6"
+  },
+  {
+    "path": "versions/ai-runtime/server/domain-scope.test.mjs",
+    "bytes": 8325,
+    "sha256": "e9b39efecffaf1f4488ff784ee7de58eb805eeffe248627083308100a7f35f65"
+  },
+  {
+    "path": "versions/ai-runtime/server/env.mjs",
+    "bytes": 409,
+    "sha256": "85df15419495f42ab4774f030952e16e4d6767dc5c0071a1360adea6c8c985e4"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-access.mjs",
+    "bytes": 15616,
+    "sha256": "7044fb6dba05b01f02b3515646cad0e0b469b762e11fdcc0ade5d5f451ac2812"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-contract.mjs",
+    "bytes": 15908,
+    "sha256": "09fa83e95a1fd6771841073c0cf80a843169f0d0385e75a1c26235f061e57f22"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-contract.test.mjs",
+    "bytes": 17108,
+    "sha256": "58ea257866ed1373ba6017ba89ebe431f197d2fd053c58ece120c19a513034c6"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-readonly.mjs",
+    "bytes": 16848,
+    "sha256": "4a274f94890ebed78b861e2cd8dae341f8bf8db4b970d7f10874720e717e7182"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-readonly.test.mjs",
+    "bytes": 64051,
+    "sha256": "5e376687699ce050a08d0369e8787c55d5d3df448731998bede6f7c77c20ce58"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-routing.test.mjs",
+    "bytes": 669,
+    "sha256": "c7c84e61584ad5ead3095c305900b292b583ec3bc8be43c5252392c16e1e8ce1"
+  },
+  {
+    "path": "versions/ai-runtime/server/greenhouse-upstream.mjs",
+    "bytes": 16567,
+    "sha256": "213e78f30fa6d6422a007c6b73b4544e15941f5ab99a8000ae9805ef1eccace8"
+  },
+  {
+    "path": "versions/ai-runtime/server/image-hardening.test.mjs",
+    "bytes": 13327,
+    "sha256": "153fb49bafba7670477498f41f6da6c9b6170d4ada6546d1326078ff8d115be7"
+  },
+  {
+    "path": "versions/ai-runtime/server/image-list-sync.test.mjs",
+    "bytes": 5730,
+    "sha256": "500ae0997efab30d4a778988db20c8e7e4ac4fbdd368e5b1c7f8b4303048ca14"
+  },
+  {
+    "path": "versions/ai-runtime/server/image-server.mjs",
+    "bytes": 16547,
+    "sha256": "c5418387e42fce7cb67e23628f744b82696abd224e50e15db8408e519fb53d17"
+  },
+  {
+    "path": "versions/ai-runtime/server/judge-policy.mjs",
+    "bytes": 3113,
+    "sha256": "1c0d1016974297c1dea2078301b5172d6a66c7fe14c957a7e8a732887233a81e"
+  },
+  {
+    "path": "versions/ai-runtime/server/judge-policy.test.mjs",
+    "bytes": 5265,
+    "sha256": "a4c1f87777c4a12cd022fcbec030c15a3e591ebd07e36ecdf2f28e329083e88d"
+  },
+  {
+    "path": "versions/ai-runtime/server/legacy-greenhouse-grants.mjs",
+    "bytes": 890,
+    "sha256": "04c86996e013eda6381b2144e9067c0b406bcf725349a9e91fb6aeb8ea4361e4"
+  },
+  {
+    "path": "versions/ai-runtime/server/migrate-postgres.mjs",
+    "bytes": 1956,
+    "sha256": "29182d89ae9e5a2729f7ffca8a4851fa6b27c73ed92b1c7f484038fb64fff0b3"
+  },
+  {
+    "path": "versions/ai-runtime/server/model-gateway.mjs",
+    "bytes": 20068,
+    "sha256": "c5c3c4ad5e879e95c2fb77c2343bf7af8f0a8cc619e3e41bdcc1336727794b50"
+  },
+  {
+    "path": "versions/ai-runtime/server/model-switch.test.mjs",
+    "bytes": 3318,
+    "sha256": "8cdb634be265814d084f6a8fb19adcb2c45a0eb5941e55ab5d62df3e30280370"
+  },
+  {
+    "path": "versions/ai-runtime/server/pipeline.mjs",
+    "bytes": 9436,
+    "sha256": "24da1a5acdac7859c3cc5dc8d19d6e050110710a815ca0aacb79366322ed7959"
+  },
+  {
+    "path": "versions/ai-runtime/server/pipeline.test.mjs",
+    "bytes": 7654,
+    "sha256": "772eec8738cdde694b4053ce65c183cfecf0348419b4f8e2463d9242ef16e39a"
+  },
+  {
+    "path": "versions/ai-runtime/server/repository.mjs",
+    "bytes": 6438,
+    "sha256": "66c7b46282870506d29463c322d3ca235e05bc79aa2ff4883d7c22a8fa5e71d7"
+  },
+  {
+    "path": "versions/ai-runtime/server/review.test.mjs",
+    "bytes": 12482,
+    "sha256": "5b85e35f7a6ee8f0597b3259c592049db6e61e92c1838c5a502702cc796694b2"
+  },
+  {
+    "path": "versions/ai-runtime/server/roles.test.mjs",
+    "bytes": 12528,
+    "sha256": "b8e0dfeb13100112509daed2d216456c114d6da981ebee557f6c01e96c07ab8e"
+  },
+  {
+    "path": "versions/ai-runtime/server/routing.test.mjs",
+    "bytes": 4687,
+    "sha256": "97888a120172f5d4b932af8ad78df7cfeafb6d0d363a03d5f3c26b82415831e2"
+  },
+  {
+    "path": "versions/ai-runtime/server/scheduler.mjs",
+    "bytes": 2962,
+    "sha256": "c336118cf6300ee81157b4e52a415a111d04a67c816831cd10cca8e0f303d76b"
+  },
+  {
+    "path": "versions/ai-runtime/server/scope-all.test.mjs",
+    "bytes": 5316,
+    "sha256": "e00473c2197336866cc18357bb490766c76992d70520903d191a30f3bd6be2ed"
+  },
+  {
+    "path": "versions/ai-runtime/server/server.mjs",
+    "bytes": 6256,
+    "sha256": "9d11178357dd35d1a3d8e985f4580895f6a71a957f9eba2840adc5a58cafbd3c"
+  },
+  {
+    "path": "versions/ai-runtime/server/smoke.mjs",
+    "bytes": 6199,
+    "sha256": "a2829aea511f9ecd07dd91f1ea5290f169a0b2edac3d90b7ee268fd6d5b7e9af"
+  },
+  {
+    "path": "versions/ai-runtime/server/store.mjs",
+    "bytes": 2517,
+    "sha256": "334576e1c95fb2ae43d4641e52f7f0ea206b8f335a789020d67c0b20e5ac41de"
+  },
+  {
+    "path": "versions/ai-runtime/server/team-view.test.mjs",
+    "bytes": 4109,
+    "sha256": "90e1cb0247307d3dd62aa599af5368aaf5dd6c143d7b3c18ada69d50f3df975a"
+  },
+  {
+    "path": "versions/ai-runtime/server/tenant-isolation.test.mjs",
+    "bytes": 13012,
+    "sha256": "9b35f53d71845bf03b5f5a1c124422c350d693c4e7331ce708e275ffc91e5d25"
+  },
+  {
+    "path": "versions/ai-runtime/server/test-helpers.mjs",
+    "bytes": 5077,
+    "sha256": "e9d084e31864bd1dc5f5a651b829ced81e8bdea821a6da727850b25dedb76866"
+  },
+  {
+    "path": "versions/ai-runtime/server/test_backend.py",
+    "bytes": 1481,
+    "sha256": "211c7636cd140bb19eb921b62ac270da1660d31fcd38aa0bdcaba0368d1160e4"
+  },
+  {
+    "path": "versions/ai-runtime/server/transport-review.test.mjs",
+    "bytes": 8110,
+    "sha256": "30d780411bc002fad50ad871f18f4d9b87a187ad120a5884666c82544e6a4ab1"
+  },
+  {
+    "path": "versions/ai-runtime/server/transport.test.mjs",
+    "bytes": 2592,
+    "sha256": "7ae667cd350ab61e7aa09bd8dab2676e23bb57dd7982b60eaa9dac56b73bc4f8"
+  },
+  {
+    "path": "versions/ai-runtime/server/unified-greenhouse.mjs",
+    "bytes": 3231,
+    "sha256": "7f817fa0272f91bef44786561ab8ad8f970855ee12c3938e121e58a7fb428cff"
+  },
+  {
+    "path": "versions/ai-runtime/server/unified-identity.mjs",
+    "bytes": 7241,
+    "sha256": "f45a9151267949128d8a553c75d4439e31c80798fea9a0b56e2311fac8bee774"
+  },
+  {
+    "path": "versions/ai-runtime/server/unified-identity.test.mjs",
+    "bytes": 9413,
+    "sha256": "9cceec1d19e09a62a12a4e21c543f71ceb4bbbb170faee104762d2ad31064046"
+  },
+  {
+    "path": "versions/ai-runtime/server/voice-image-extra.test.mjs",
+    "bytes": 8356,
+    "sha256": "d4075e7a44890b9b1365fb661a41165344f4d60db2b7105dd68866b04e1b98de"
+  },
+  {
+    "path": "versions/ai-runtime/server/voice-image.test.mjs",
+    "bytes": 8178,
+    "sha256": "8d1877eceb1c40b98d6e0cf675a946550b31eb644b0e506364ad5f37fcf5ba0c"
+  },
+  {
+    "path": "versions/ai-runtime/server/voice-turn.test.mjs",
+    "bytes": 7656,
+    "sha256": "962ca733c76940c41a1ceb0974a72a14fe7093fd894e846b21805ec654b90071"
+  },
+  {
+    "path": "versions/ai-runtime/server/voice.mjs",
+    "bytes": 16573,
+    "sha256": "eec7b67ffbab37f3046be2de2b4506f695f46f9049be79a0c0bf735af8a5211a"
+  },
+  {
+    "path": "versions/ai-runtime/server/workspace.mjs",
+    "bytes": 153136,
+    "sha256": "ecd8a2c672b10bb79688c151e4f7fe4c84774c4607d91c9f09b7700d1b4009d9"
+  },
+  {
+    "path": "versions/ai-runtime/server/workspace.pre-team-image.mjs",
+    "bytes": 151599,
+    "sha256": "f5b08d34121ddaa6447a5f8ea112e85c2ab559924d584615a6d0f3a1bcd5488d"
+  },
+  {
+    "path": "versions/ai-runtime/server/workspace.test.mjs",
+    "bytes": 31130,
+    "sha256": "ff56579cb684a2f38807d186f53285b2ff71fc600d7f74f2ae8985ccc9ac2669"
+  },
+  {
+    "path": "versions/candidate-ai_contract/deploy_files.json",
+    "bytes": 1202,
+    "sha256": "367a8fb1332ffce512d9e4b3d471df52a48ebd8b518d8e5e3d80518912119c46"
+  },
+  {
+    "path": "versions/candidate-ai_contract/FIELD_EXECUTION_CARD.md",
+    "bytes": 2643,
+    "sha256": "5cc94a03f53eabbeba20f159e596470008412d8e3a0f7eee7642eda760c69450"
+  },
+  {
+    "path": "versions/candidate-ai_contract/minimal_deploy.patch",
+    "bytes": 30983,
+    "sha256": "bffa12603cbf934e683137fafa5a5c9a1b320ffb0d3b13f62d9e2ea561d830b3"
+  },
+  {
+    "path": "versions/candidate-ai_contract/PACKAGE.md",
+    "bytes": 1714,
+    "sha256": "d6de9ca66bba87a1222e7d70620e7d127ce020813da6addf0391327d0ccb0e48"
+  },
+  {
+    "path": "versions/candidate-ai_contract/review_minimal_diff.txt",
+    "bytes": 15219,
+    "sha256": "667180ee7ff2b97017f5af84e3c8d25c638948500663237e6283f7ac325b7be2"
+  },
+  {
+    "path": "versions/candidate-ai_contract/REVIEW_REPORT.md",
+    "bytes": 6857,
+    "sha256": "174bdc0472ba77732543f39ba94b139c6ba9b282d33bb177b357079d8dffd8ca"
+  },
+  {
+    "path": "versions/candidate-ai_contract/rollback.md",
+    "bytes": 511,
+    "sha256": "c9cf5ac1f738d5002736694b018bceb2c1f85819a1197ba93ef3be0929982ac6"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/ai-trace.mjs",
+    "bytes": 2442,
+    "sha256": "b92707af1b13ee5cc92721c877c8e1a7293f9390c5517463675eff3c6581860a"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/greenhouse-access.mjs",
+    "bytes": 15763,
+    "sha256": "9992d0215f51f3fc226dd0265f099768218784619f286f49c3e639e04b2af169"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/greenhouse-contract.mjs",
+    "bytes": 18023,
+    "sha256": "bc610e0883ace82dd2b95924623354a97c137defe82d0afda31af0ba6b5fcc65"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/greenhouse-prompt.mjs",
+    "bytes": 3462,
+    "sha256": "785e0a424cecf1d85cc3e291ebd40c2087631d43b367d8f1e49432b4749fc746"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/unified-greenhouse.mjs",
+    "bytes": 12890,
+    "sha256": "113524ab98590a87c5a89d974a1be790d4b94267627dac6b58dbf9139696afb2"
+  },
+  {
+    "path": "versions/candidate-ai_contract/candidate/server/workspace.mjs",
+    "bytes": 153310,
+    "sha256": "ddbc6fd77a5174411f80ebeeede7ae7976c0e9afbefd62a349bc753d1a3e2009"
+  },
+  {
+    "path": "versions/candidate-ai_contract/tests/ai_contract_r1.test.mjs",
+    "bytes": 16666,
+    "sha256": "798e11740c531db1b647c98cec05102b0e693e619242e1ce759f72f860ed4dfc"
+  },
+  {
+    "path": "versions/candidate-ai_contract/tests/review_ai_r1.test.mjs",
+    "bytes": 16446,
+    "sha256": "161e6ba493ba5e4e82ed38b43859c0cb4d05cdc4d33d3691626c5328bb628bc7"
+  },
+  {
+    "path": "versions/candidate-ai_contract/tests/unified-greenhouse.test.mjs",
+    "bytes": 14937,
+    "sha256": "df6ad3471e6ee3105bbc47a828713b50f0be05e63f4362f77311a52abf24cfe2"
+  },
+  {
+    "path": "versions/local-development/.gitignore",
+    "bytes": 551,
+    "sha256": "c55d9d547669d8ef3f6b2d4cc84bde09690fd41cffbf38ea602679bef7f37a4d"
+  },
+  {
+    "path": "versions/local-development/AGRI_PIPELINE_SUMMARY.md",
+    "bytes": 4746,
+    "sha256": "052b6652b1fa7e0845f76b40331c966ea414cc4cb7778ce2a25835f9ee5894e4"
+  },
+  {
+    "path": "versions/local-development/API-CONTRACT.md",
+    "bytes": 5253,
+    "sha256": "04111aef493634c15de1f60ddc010e45319f37e8621d4483aac6cbb06f5a106c"
+  },
+  {
+    "path": "versions/local-development/ASSET-API.md",
+    "bytes": 7617,
+    "sha256": "39b4ba124c47f4a7d4d31c2e04761eaa1e7c1739229a6fd676c518abc0619407"
+  },
+  {
+    "path": "versions/local-development/compose.postgres.yml",
+    "bytes": 483,
+    "sha256": "11ab63a3b46c2edeb27efc2fc89fcce1e0cebbec8049dc79e3355b6698635470"
+  },
+  {
+    "path": "versions/local-development/Dockerfile",
+    "bytes": 196,
+    "sha256": "b3539c4d4c28c9c52d1631da089c4ed5587d9060133f0d771f36ef09dc9e5207"
+  },
+  {
+    "path": "versions/local-development/index.html",
+    "bytes": 1000,
+    "sha256": "d270ba2a88a363523442852faab483afcbb25915719c23b2f79136beef1a3d20"
+  },
+  {
+    "path": "versions/local-development/package-lock.json",
+    "bytes": 160390,
+    "sha256": "13c9b0735a618979b8723a08fd8166e0f0a448c2ccb528bc0001bd88284e4548"
+  },
+  {
+    "path": "versions/local-development/package.json",
+    "bytes": 1082,
+    "sha256": "c8bfe484dba0d10d1b10e0429a05203a07b7fbd0d4ca5c609d1dcecf1b2d888e"
+  },
+  {
+    "path": "versions/local-development/README.md",
+    "bytes": 13575,
+    "sha256": "33e95a2b04394f8521b58f3e79594f16f205d099f9f2ea0015796ef9fd33536a"
+  },
+  {
+    "path": "versions/local-development/VERIFICATION.md",
+    "bytes": 6542,
+    "sha256": "44cbcfc69882ba52133d58d06a054a56f8f71751dff1443a8ea15acb812548ab"
+  },
+  {
+    "path": "versions/local-development/vite.config.js",
+    "bytes": 262,
+    "sha256": "8e829755b5480e645ca8886793d3230dc5d642e62204293663104670344dc8cd"
+  },
+  {
+    "path": "versions/local-development/android/.gitignore",
+    "bytes": 197,
+    "sha256": "ca89933af92ae0816ee9fae0e514330635a0f9c1137f3d40bd8c9aa1264adb88"
+  },
+  {
+    "path": "versions/local-development/android/app/src/main/AndroidManifest.xml",
+    "bytes": 1507,
+    "sha256": "35ae749e9e8bf8ce63f089939fd219d48c928029796129fb500302282d96958e"
+  },
+  {
+    "path": "versions/local-development/android/app/src/main/res/values/strings.xml",
+    "bytes": 118,
+    "sha256": "f0de859050adc461b1b6eac1c677f12749e571e009327f55d63b03816dec9c35"
+  },
+  {
+    "path": "versions/local-development/frontend-patch/voice-ptt.mjs",
+    "bytes": 5163,
+    "sha256": "5ad6293b245940fa231f0be5d9cb73dc9c3bfbbb3d22a1e3ba9c4afa2e4b42d7"
+  },
+  {
+    "path": "versions/local-development/frontend-patch/voice-ptt.test.mjs",
+    "bytes": 4223,
+    "sha256": "ff1bf5250966b17d998f75ef048455027b448e5bc6967b55446bce3193271f21"
+  },
+  {
+    "path": "versions/local-development/frontend-patch/voice-session-guard.mjs",
+    "bytes": 8809,
+    "sha256": "7b8b5866a14261b096f556741ea6b58c868af527dc44104839086e0268743e54"
+  },
+  {
+    "path": "versions/local-development/frontend-patch/voice-session-guard.test.mjs",
+    "bytes": 6177,
+    "sha256": "fc3b119bd038133b0db88e14e2a8e07ce47aa0c9fe86361d9ae57a4ce013d409"
+  },
+  {
+    "path": "versions/local-development/server/asset-schema.mjs",
+    "bytes": 8895,
+    "sha256": "bee818914266d476b885c840ec5970167ba8f29473cb9b7461f5dd292ce5b84b"
+  },
+  {
+    "path": "versions/local-development/server/assets.mjs",
+    "bytes": 49612,
+    "sha256": "75f69b56e2d431aab839f0c824bb36b809e27b624213907fa6095d4fc97f90cf"
+  },
+  {
+    "path": "versions/local-development/server/assets.test.mjs",
+    "bytes": 21604,
+    "sha256": "8163fec5051299383de058d5d5cfa863cfeb9560c6bfc15ed1959ff2028051f6"
+  },
+  {
+    "path": "versions/local-development/server/backup-workspace.mjs",
+    "bytes": 2081,
+    "sha256": "fb1aa474b307c0dd24b903c8361afd06b809a6881ef63a50e1e52f2fce555242"
+  },
+  {
+    "path": "versions/local-development/server/backup.mjs",
+    "bytes": 838,
+    "sha256": "e72e93830be60950d1c927a534a0d02ffc0cc04159eb867f78b6ba5d47e4dbd8"
+  },
+  {
+    "path": "versions/local-development/server/concurrency.test.mjs",
+    "bytes": 9139,
+    "sha256": "a4c17c3ca79107f8c924b341b1a0a3b2b972d0596e3b86d8974c39de968d2497"
+  },
+  {
+    "path": "versions/local-development/server/dept-domain-probe.mjs",
+    "bytes": 4735,
+    "sha256": "c6f60a49b52b7c6e9393bc60c1254e028de94ab2f0a44449969232fbcdd5b11b"
+  },
+  {
+    "path": "versions/local-development/server/dept-probe.mjs",
+    "bytes": 8391,
+    "sha256": "d99ebcf11cd058eb5b5b51f45a308930790e77b00da8b761cff4626d9b8eea8d"
+  },
+  {
+    "path": "versions/local-development/server/document-worker.mjs",
+    "bytes": 3213,
+    "sha256": "2675357669d1d21cad054bce5adebd626b9c22e0d0af66641dc68e77999326a3"
+  },
+  {
+    "path": "versions/local-development/server/documents.mjs",
+    "bytes": 3642,
+    "sha256": "38b629401be60846ebd7a6e31315d0d300fca3aed209e4fa8982e3d4e010b9f6"
+  },
+  {
+    "path": "versions/local-development/server/domain-scope.test.mjs",
+    "bytes": 8325,
+    "sha256": "e9b39efecffaf1f4488ff784ee7de58eb805eeffe248627083308100a7f35f65"
+  },
+  {
+    "path": "versions/local-development/server/env.mjs",
+    "bytes": 409,
+    "sha256": "85df15419495f42ab4774f030952e16e4d6767dc5c0071a1360adea6c8c985e4"
+  },
+  {
+    "path": "versions/local-development/server/image-hardening.test.mjs",
+    "bytes": 13327,
+    "sha256": "153fb49bafba7670477498f41f6da6c9b6170d4ada6546d1326078ff8d115be7"
+  },
+  {
+    "path": "versions/local-development/server/image-list-sync.test.mjs",
+    "bytes": 5730,
+    "sha256": "500ae0997efab30d4a778988db20c8e7e4ac4fbdd368e5b1c7f8b4303048ca14"
+  },
+  {
+    "path": "versions/local-development/server/image-server.mjs",
+    "bytes": 16363,
+    "sha256": "99fc03159c608e2079c25ff5e194c6a2f2be3db4547f0ab70f4f3d9250069b0f"
+  },
+  {
+    "path": "versions/local-development/server/judge-policy.mjs",
+    "bytes": 3113,
+    "sha256": "1c0d1016974297c1dea2078301b5172d6a66c7fe14c957a7e8a732887233a81e"
+  },
+  {
+    "path": "versions/local-development/server/judge-policy.test.mjs",
+    "bytes": 5265,
+    "sha256": "a4c1f87777c4a12cd022fcbec030c15a3e591ebd07e36ecdf2f28e329083e88d"
+  },
+  {
+    "path": "versions/local-development/server/migrate-postgres.mjs",
+    "bytes": 1956,
+    "sha256": "29182d89ae9e5a2729f7ffca8a4851fa6b27c73ed92b1c7f484038fb64fff0b3"
+  },
+  {
+    "path": "versions/local-development/server/model-gateway.mjs",
+    "bytes": 20068,
+    "sha256": "c5c3c4ad5e879e95c2fb77c2343bf7af8f0a8cc619e3e41bdcc1336727794b50"
+  },
+  {
+    "path": "versions/local-development/server/model-switch.test.mjs",
+    "bytes": 3318,
+    "sha256": "8cdb634be265814d084f6a8fb19adcb2c45a0eb5941e55ab5d62df3e30280370"
+  },
+  {
+    "path": "versions/local-development/server/pipeline.mjs",
+    "bytes": 9436,
+    "sha256": "24da1a5acdac7859c3cc5dc8d19d6e050110710a815ca0aacb79366322ed7959"
+  },
+  {
+    "path": "versions/local-development/server/pipeline.test.mjs",
+    "bytes": 7654,
+    "sha256": "772eec8738cdde694b4053ce65c183cfecf0348419b4f8e2463d9242ef16e39a"
+  },
+  {
+    "path": "versions/local-development/server/repository.mjs",
+    "bytes": 4942,
+    "sha256": "08d5c9b6ae4adc928a34bb18d60fb25361d2d33c52644d002d2505e91efecd11"
+  },
+  {
+    "path": "versions/local-development/server/review.test.mjs",
+    "bytes": 12482,
+    "sha256": "5b85e35f7a6ee8f0597b3259c592049db6e61e92c1838c5a502702cc796694b2"
+  },
+  {
+    "path": "versions/local-development/server/routing.test.mjs",
+    "bytes": 4687,
+    "sha256": "97888a120172f5d4b932af8ad78df7cfeafb6d0d363a03d5f3c26b82415831e2"
+  },
+  {
+    "path": "versions/local-development/server/scheduler.mjs",
+    "bytes": 2962,
+    "sha256": "c336118cf6300ee81157b4e52a415a111d04a67c816831cd10cca8e0f303d76b"
+  },
+  {
+    "path": "versions/local-development/server/scope-all.test.mjs",
+    "bytes": 5316,
+    "sha256": "e00473c2197336866cc18357bb490766c76992d70520903d191a30f3bd6be2ed"
+  },
+  {
+    "path": "versions/local-development/server/server.mjs",
+    "bytes": 4709,
+    "sha256": "d8327102140ddcb27cecebda209f7b41e840fbeb7f3f0801238d84c72b7f2249"
+  },
+  {
+    "path": "versions/local-development/server/smoke.mjs",
+    "bytes": 6199,
+    "sha256": "a2829aea511f9ecd07dd91f1ea5290f169a0b2edac3d90b7ee268fd6d5b7e9af"
+  },
+  {
+    "path": "versions/local-development/server/store.mjs",
+    "bytes": 2517,
+    "sha256": "334576e1c95fb2ae43d4641e52f7f0ea206b8f335a789020d67c0b20e5ac41de"
+  },
+  {
+    "path": "versions/local-development/server/team-view.test.mjs",
+    "bytes": 4109,
+    "sha256": "90e1cb0247307d3dd62aa599af5368aaf5dd6c143d7b3c18ada69d50f3df975a"
+  },
+  {
+    "path": "versions/local-development/server/test-helpers.mjs",
+    "bytes": 5077,
+    "sha256": "e9d084e31864bd1dc5f5a651b829ced81e8bdea821a6da727850b25dedb76866"
+  },
+  {
+    "path": "versions/local-development/server/test_backend.py",
+    "bytes": 1481,
+    "sha256": "211c7636cd140bb19eb921b62ac270da1660d31fcd38aa0bdcaba0368d1160e4"
+  },
+  {
+    "path": "versions/local-development/server/transport-review.test.mjs",
+    "bytes": 8110,
+    "sha256": "30d780411bc002fad50ad871f18f4d9b87a187ad120a5884666c82544e6a4ab1"
+  },
+  {
+    "path": "versions/local-development/server/transport.test.mjs",
+    "bytes": 2592,
+    "sha256": "7ae667cd350ab61e7aa09bd8dab2676e23bb57dd7982b60eaa9dac56b73bc4f8"
+  },
+  {
+    "path": "versions/local-development/server/voice-image-extra.test.mjs",
+    "bytes": 8356,
+    "sha256": "d4075e7a44890b9b1365fb661a41165344f4d60db2b7105dd68866b04e1b98de"
+  },
+  {
+    "path": "versions/local-development/server/voice-image.test.mjs",
+    "bytes": 8178,
+    "sha256": "8d1877eceb1c40b98d6e0cf675a946550b31eb644b0e506364ad5f37fcf5ba0c"
+  },
+  {
+    "path": "versions/local-development/server/voice-turn.test.mjs",
+    "bytes": 7656,
+    "sha256": "962ca733c76940c41a1ceb0974a72a14fe7093fd894e846b21805ec654b90071"
+  },
+  {
+    "path": "versions/local-development/server/voice.mjs",
+    "bytes": 16573,
+    "sha256": "eec7b67ffbab37f3046be2de2b4506f695f46f9049be79a0c0bf735af8a5211a"
+  },
+  {
+    "path": "versions/local-development/server/workspace.mjs",
+    "bytes": 117556,
+    "sha256": "ed7eb9344cc3a7f26dd7fa8791154c0f771f94261e9d03f6153581c7d1e7e498"
+  },
+  {
+    "path": "versions/local-development/server/workspace.test.mjs",
+    "bytes": 31130,
+    "sha256": "ff56579cb684a2f38807d186f53285b2ff71fc600d7f74f2ae8985ccc9ac2669"
+  },
+  {
+    "path": "versions/local-development/src/api.js",
+    "bytes": 2003,
+    "sha256": "5a9a8fe4f39bdbfc23964305c1a4e599c975d319f662894db7b2c5f7b3057774"
+  },
+  {
+    "path": "versions/local-development/src/App.vue",
+    "bytes": 26861,
+    "sha256": "81219313bfd27ef877177b15913eb27713d5ba51085152ce029e9baaaaf70c21"
+  },
+  {
+    "path": "versions/local-development/src/data.js",
+    "bytes": 3803,
+    "sha256": "15770849a70d26efc3860dd84296316cbf1a84c87eed89dffe077ff88518557f"
+  },
+  {
+    "path": "versions/local-development/src/main.js",
+    "bytes": 127,
+    "sha256": "7fb7936e9b92cd947b59b6295905f8c55df24b7eb0929a29ddd02a9a11f001dd"
+  },
+  {
+    "path": "versions/local-development/src/Pipeline.vue",
+    "bytes": 15491,
+    "sha256": "806d2d9eff6dac8274913de8ced8fc66bf45a58b1b563b61f19f464bcde49deb"
+  },
+  {
+    "path": "versions/local-development/src/style.css",
+    "bytes": 30850,
+    "sha256": "ba7abb4e1aa725e8cce698e0e8c87184078a4e0a42b3bfb68064c9d5872a86d7"
+  },
+  {
+    "path": "versions/local-development/src/workspace-api.js",
+    "bytes": 1177,
+    "sha256": "323d72d2d04e2986b1741f457ec8ab75d200bb9617800ffac513d41cdad43e50"
+  },
+  {
+    "path": "versions/local-development/src/WorkspaceApp.vue",
+    "bytes": 170192,
+    "sha256": "035c0c55a96ffd13f27040923aa1289b98927b1c7d1ae6fd16f5009c89b16372"
+  },
+  {
+    "path": "versions/local-development/tools/provision-accounts.mjs",
+    "bytes": 6379,
+    "sha256": "18943fa14f19a20d406d2b06f4ad54f83580798a0e95bf0182b3b9fe5513a44a"
+  },
+  {
+    "path": "versions/local-development/web-dist/ca.html",
+    "bytes": 5151,
+    "sha256": "6ab0d08657a2422e21b750c55fbb8d6a1eb28344a21546a96711ca248deefea3"
+  },
+  {
+    "path": "versions/local-development/web-dist/index.html",
+    "bytes": 1105,
+    "sha256": "2d442e4c4295dd8ab6654fe98aa19bb6a7ef41a2360ea70d50e20e42983f3e75"
+  },
+  {
+    "path": "versions/local-development/web-dist/assets/index-CjB8OQDc.css",
+    "bytes": 72020,
+    "sha256": "2700a691ccdfcaad5650191ea7486301cb7c99d21588c84d62aad78977d010c2"
+  },
+  {
+    "path": "versions/local-development/web-dist/assets/index-D7NYfDG6.js",
+    "bytes": 192647,
+    "sha256": "f969965951254dac9b5afc2962a021152ad4c7b7c689ca3c9a05dff3e79b8ec5"
+  }
+]

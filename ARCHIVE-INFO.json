@@ -1,0 +1,17 @@
+{
+  "snapshot_date": "2026-12-26",
+  "branch": "archive/20261226-all-versions",
+  "versions": [
+    "ai-runtime",
+    "candidate-ai_contract",
+    "local-development"
+  ],
+  "secret_redactions": {
+    "versions/ai-runtime/server/roles.test.mjs": 5,
+    "versions/ai-runtime/server/tenant-isolation.test.mjs": 5,
+    "versions/local-development/web-dist/assets/index-D7NYfDG6.js": 1
+  },
+  "excluded": "secrets, env, credentials, DB/customer/media/maps/runtime data, dependencies/build outputs and >5MB files; source archives only",
+  "production_changed": false,
+  "tests": "NOT RUN: archive only; use original candidate test evidence; sanitized files not deployment artifacts"
+}

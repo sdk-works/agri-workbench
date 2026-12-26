@@ -1,0 +1,22 @@
+{
+  "path": "D:\\CompanyProjects\\agri-workbench",
+  "origin": "https://github.com/sdk-works/agri-workbench.git",
+  "branch": "release/night-20261026",
+  "upstream": "origin/release/night-20261026",
+  "head": "c4791cce74647277a81845df24b19086bd02bf2e",
+  "last_commit": "2026-10-27T09:28:57+08:00 feat(night-batch): 语音播报保留依据 + 图片问答 + 传输层语义 + 分层限流",
+  "dirty_count": 0,
+  "dirty": [],
+  "remote_head": "c4791cce74647277a81845df24b19086bd02bf2e",
+  "remote_status": "PASS",
+  "remote_error": "",
+  "head_equal": true,
+  "branches": {
+    "refs/heads/archive/pre-20261027": "9a27180197b9b91d109fac5040011b1759713131",
+    "refs/heads/feat/ai-workspace-complete-20261130": "a7bcb0dbf156395a9fd287f096982ea6a94307bf",
+    "refs/heads/feat/unified-identity-20261130": "f9d851f2ef6e12c43a4d96349c6dac541e77fe98",
+    "refs/heads/main": "c8ace8b7313fd3f38f917e7dc08a29874a334198",
+    "refs/heads/release/night-20261026": "c4791cce74647277a81845df24b19086bd02bf2e"
+  },
+  "transport_fallback": "SSH, repository config unchanged"
+}

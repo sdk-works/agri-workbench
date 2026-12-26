@@ -1,0 +1,29 @@
+{
+  "stage": "REVIEW_AI_R1",
+  "scope": "AI server only (6 files); no config.py/settings.py/.env, no DB migration, no frontend assets in snapshot, no production deploy",
+  "modified_vs_production_snapshot": [
+    "server/greenhouse-access.mjs",
+    "server/greenhouse-contract.mjs",
+    "server/unified-greenhouse.mjs",
+    "server/workspace.mjs"
+  ],
+  "added_vs_production_snapshot": [
+    "server/ai-trace.mjs",
+    "server/greenhouse-prompt.mjs"
+  ],
+  "review_delta_vs_AI_CONTRACT_R1": [
+    "server/greenhouse-contract.mjs",
+    "server/greenhouse-prompt.mjs",
+    "server/unified-greenhouse.mjs",
+    "server/workspace.mjs"
+  ],
+  "excluded": [
+    "**/config.py",
+    "**/settings.py",
+    "**/.env",
+    "tests/*",
+    "node_modules/* (test-only jszip shim for importing workspace.mjs)",
+    "outputs/*"
+  ],
+  "rollback": "Restore server/greenhouse-access.mjs, greenhouse-contract.mjs, unified-greenhouse.mjs, workspace.mjs from inputs/platform-candidate/work/ai/server (or inputs production snapshot) and remove server/ai-trace.mjs and server/greenhouse-prompt.mjs; workspace.mjs import of those two files must be reverted together with removal. No DB/schema/config change in this stage."
+}
